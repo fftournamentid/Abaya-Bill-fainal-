@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Abaya Bill</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_customers">Customers</string>
+    <string name="nav_create">Create</string>
+    <string name="nav_my_hisab">My Hisab</string>
+    <string name="about_description">Abaya Bill is a simple, offline-first wholesale billing and digital credit ledger app. Create customers, generate A4 PDF invoices in 6 designs and 10+ color palettes, manage My Hisab credit accounts with UPI QR, share bills on WhatsApp, and keep safe backups.</string>
+</resources>

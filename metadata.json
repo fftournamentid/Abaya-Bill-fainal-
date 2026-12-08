@@ -1,0 +1,6 @@
+{
+  "name": "Abaya Bill",
+  "description": "Offline wholesale billing, A4 multi-template PDF invoicing, and My Hisab digital credit ledger with Hindi Devanagari support, UPI QR, WhatsApp reminders, and backup/restore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

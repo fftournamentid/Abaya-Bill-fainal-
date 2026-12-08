@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Rounded royal violet tile -->
+    <path
+        android:fillColor="#7C3AED"
+        android:pathData="M16,0 L48,0 A16,16 0 0,1 64,16 L64,48 A16,16 0 0,1 48,64 L16,64 A16,16 0 0,1 0,48 L0,16 A16,16 0 0,1 16,0 Z" />
+    <!-- White receipt sheet -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M18,14 L40,14 L48,22 L48,50 L18,50 Z" />
+    <!-- Folded corner -->
+    <path
+        android:fillColor="#DDD6FE"
+        android:pathData="M40,14 L40,22 L48,22 Z" />
+    <!-- Receipt line 1 -->
+    <path
+        android:fillColor="#7C3AED"
+        android:pathData="M24.5,30 L41.5,30 A1.5,1.5 0 0,1 41.5,33 L24.5,33 A1.5,1.5 0 0,1 24.5,30 Z" />
+    <!-- Receipt line 2 -->
+    <path
+        android:fillColor="#7C3AED"
+        android:pathData="M24.5,37 L35.5,37 A1.5,1.5 0 0,1 35.5,40 L24.5,40 A1.5,1.5 0 0,1 24.5,37 Z" />
+    <!-- Orange rupee badge circle -->
+    <path
+        android:fillColor="#F97316"
+        android:pathData="M46,35 A11,11 0 1,0 46,57 A11,11 0 1,0 46,35 Z" />
+    <!-- Crisp Rupee ₹ glyph paths -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M41.5,41.2 L50.5,41.2 L50.5,42.8 L48.2,42.8 C48.5,43.3 48.7,43.9 48.7,44.5 L50.5,44.5 L50.5,46 L48.6,46 C48.2,47.6 46.8,48.6 44.8,48.7 L49.2,52.8 L46.6,52.8 L42.2,48.4 L42.2,47 L44.3,47 C45.5,47 46.4,46.6 46.7,46 L41.5,46 L41.5,44.5 L46.8,44.5 C46.6,43.5 45.7,42.8 44.3,42.8 L41.5,42.8 Z" />
+</vector>

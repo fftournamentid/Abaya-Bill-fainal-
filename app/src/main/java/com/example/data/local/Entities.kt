@@ -5,102 +5,148 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-// ---- Billing Entities (Abaya Bill) ----
+object CustomerEntryType {
+    const val GAVE = "GAVE" // Credit / goods given -> increases what customer owes
+    const val GOT = "GOT"   // Payment received -> decreases what customer owes
+}
 
-@Entity(tableName = "billing_customers")
-data class BillingCustomerEntity(
+/**
+ * Unified Customer entity serving both Invoicing and Credit Ledger (one customer = one balance).
+ */
+@Entity(tableName = "customers")
+data class CustomerEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val name: String,
-    val phone: String = "",
+    val mobile: String = "",
+    val category: String = "General",
+    val openingBalance: Double = 0.0,
     val address: String = "",
+    val notes: String = "",
     val createdAt: Long = System.currentTimeMillis(),
 )
 
+/**
+ * Manual ledger entry ("You Gave" / "You Got" / payment received) for a customer.
+ */
+@Entity(
+    tableName = "customer_ledger_entries",
+    foreignKeys = [
+        ForeignKey(
+            entity = CustomerEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["customerId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+    indices = [Index("customerId"), Index("dateMillis")],
+)
+data class CustomerLedgerEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val customerId: Long,
+    val entryType: String, // CustomerEntryType.GAVE or GOT
+    val amount: Double,
+    val note: String = "",
+    val dateIso: String,
+    val dateMillis: Long,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+/**
+ * Wholesale A4 Invoice (stores designId & colorId per invoice so old invoices never change).
+ */
 @Entity(
     tableName = "billing_invoices",
-    indices = [Index(value = ["customerId"]), Index(value = ["createdAt"])]
+    indices = [Index("customerId"), Index("createdAt")],
 )
 data class BillingInvoiceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val invoiceNo: String,
     val dateIso: String,
     val designId: String = "d1",
-    val colorId: String = "t3",
+    val colorId: String = "c2", // Orange & White default
     val sellerName: String = "",
     val customerId: Long? = null,
     val customerName: String = "",
     val customerAddress: String = "",
-    val itemsJson: String,
-    val totalAmount: Double,
-    val totalQty: Double,
+    val itemsJson: String = "[]",
+    val totalAmount: Double = 0.0,
+    val totalQty: Double = 0.0,
     val createdAt: Long = System.currentTimeMillis(),
 )
 
-@Entity(
-    tableName = "billing_payments",
-    foreignKeys = [
-        ForeignKey(
-            entity = BillingCustomerEntity::class,
-            parentColumns = ["id"],
-            childColumns = ["customerId"],
-            onDelete = ForeignKey.CASCADE
-        )
-    ],
-    indices = [Index(value = ["customerId"])]
-)
-data class BillingPaymentEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val customerId: Long,
-    val dateIso: String,
-    val amount: Double,
-    val note: String = "",
-    val createdAt: Long = System.currentTimeMillis(),
-)
-
-// ---- My Hisab Entities (Separate Digital Credit Ledger) ----
-
-object PartyType {
-    const val CUSTOMER = "CUSTOMER"
-    const val SUPPLIER = "SUPPLIER"
-}
-
-object HisabEntryType {
-    const val GAVE = "GAVE" // You Gave ₹ (increases customer debt / reduces supplier debt)
-    const val GOT = "GOT"   // You Got ₹ (reduces customer debt / increases supplier debt)
-}
-
-@Entity(tableName = "hisab_parties")
-data class HisabPartyEntity(
+/**
+ * Factory Worker (Tailor, Cutter, Finisher, Helper, or custom role) paid per piece.
+ */
+@Entity(tableName = "workers")
+data class WorkerEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val name: String,
-    val partyType: String = PartyType.CUSTOMER,
-    val mobile: String = "",
-    val category: String = "General",
-    val address: String = "",
+    val phone: String = "",
+    val role: String = "Tailor",
+    val openingBalance: Double = 0.0,
     val notes: String = "",
     val createdAt: Long = System.currentTimeMillis(),
 )
 
+/**
+ * Piece-work record for a worker: amount = pieces * ratePerPiece.
+ */
 @Entity(
-    tableName = "hisab_entries",
+    tableName = "worker_work_entries",
     foreignKeys = [
         ForeignKey(
-            entity = HisabPartyEntity::class,
+            entity = WorkerEntity::class,
             parentColumns = ["id"],
-            childColumns = ["partyId"],
-            onDelete = ForeignKey.CASCADE
+            childColumns = ["workerId"],
+            onDelete = ForeignKey.CASCADE,
         )
     ],
-    indices = [Index(value = ["partyId"]), Index(value = ["dateMillis"])]
+    indices = [Index("workerId"), Index("dateMillis")],
 )
-data class HisabEntryEntity(
+data class WorkerWorkEntryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val partyId: Long,
-    val entryType: String, // GAVE or GOT
+    val workerId: Long,
+    val pieceName: String,
+    val pieces: Double,
+    val ratePerPiece: Double,
+    val amount: Double,
+    val dateIso: String,
+    val dateMillis: Long,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+/**
+ * Cash / UPI / Advance payment given to a worker.
+ */
+@Entity(
+    tableName = "worker_payments",
+    foreignKeys = [
+        ForeignKey(
+            entity = WorkerEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["workerId"],
+            onDelete = ForeignKey.CASCADE,
+        )
+    ],
+    indices = [Index("workerId"), Index("dateMillis")],
+)
+data class WorkerPaymentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val workerId: Long,
     val amount: Double,
     val note: String = "",
     val dateIso: String,
-    val dateMillis: Long = System.currentTimeMillis(),
-    val isOpening: Boolean = false,
+    val dateMillis: Long,
     val createdAt: Long = System.currentTimeMillis(),
+)
+
+/**
+ * Remembers the last rate used for each piece name for instant auto-fill when adding work.
+ */
+@Entity(tableName = "piece_rate_memory")
+data class PieceRateMemoryEntity(
+    @PrimaryKey val pieceNameKey: String,
+    val displayName: String,
+    val lastRate: Double,
+    val updatedAt: Long = System.currentTimeMillis(),
 )

@@ -83,7 +83,7 @@ fun InvoiceFormScreen(
 
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val customers by viewModel.billingCustomers.collectAsStateWithLifecycle()
+    val customers by viewModel.customers.collectAsStateWithLifecycle()
 
     val preCust = remember(customers, preselectedCustomerId, editingInvoice) {
         val cid = editingInvoice?.customerId ?: preselectedCustomerId
@@ -105,8 +105,11 @@ fun InvoiceFormScreen(
     var dateIso by remember(editingInvoice) {
         mutableStateOf(editingInvoice?.dateIso ?: HisabCalculator.todayIso())
     }
-    var invoiceNo by remember(editingInvoice, settings.nextInvoiceNo) {
-        mutableStateOf(editingInvoice?.invoiceNo ?: HisabCalculator.padInvoiceNo(settings.nextInvoiceNo))
+    var invoiceNo by remember(editingInvoice, settings.nextInvoiceNo, settings.invoicePrefix) {
+        mutableStateOf(
+            editingInvoice?.invoiceNo
+                ?: HisabCalculator.formatInvoiceNumber(settings.invoicePrefix, settings.nextInvoiceNo)
+        )
     }
 
     val rows = remember(editingInvoice) {

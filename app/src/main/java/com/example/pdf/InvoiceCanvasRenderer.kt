@@ -13,13 +13,15 @@ import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.data.local.BillingInvoiceEntity
-import com.example.data.local.HisabBalanceKind
+import com.example.data.local.CustomerEntryType
+import com.example.data.local.CustomerSummary
+import com.example.data.local.CustomerTimelineEvent
+import com.example.data.local.CustomerTimelineRow
 import com.example.data.local.HisabCalculator
-import com.example.data.local.HisabEntryType
-import com.example.data.local.HisabLedgerRow
-import com.example.data.local.HisabPartySummary
 import com.example.data.local.InvoiceLineItem
-import com.example.data.local.PartyType
+import com.example.data.local.WorkerSummary
+import com.example.data.local.WorkerTimelineEvent
+import com.example.data.local.WorkerTimelineRow
 import com.example.data.prefs.BusinessDetails
 import com.example.ui.theme.contrastingAndroidColor
 import java.io.File
@@ -531,11 +533,12 @@ object InvoiceCanvasRenderer {
         return out
     }
 
-    fun exportHisabStatementPdf(
+    fun exportCustomerStatementPdf(
         context: Context,
         business: BusinessDetails,
-        summary: HisabPartySummary,
-        rows: List<HisabLedgerRow>,
+        summary: CustomerSummary,
+        rows: List<CustomerTimelineRow>,
+        accentArgb: Int = 0xFFEA580C.toInt(),
     ): File {
         val tf = devanagariTypeface(context)
         val boldTf = Typeface.create(tf, Typeface.BOLD)
@@ -548,10 +551,10 @@ object InvoiceCanvasRenderer {
         var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
         var canvas = page.canvas
 
-        val green = 0xFF059669.toInt()
-        val red = 0xFFE11D48.toInt()
-        val headerBg = 0xFF0F1626.toInt()
-        val borderColor = 0xFFD1D5DB.toInt()
+        val green = 0xFF16A34A.toInt()
+        val red = 0xFFDC2626.toInt()
+        val headerBg = 0xFF0F0F0F.toInt()
+        val borderColor = 0xFFE5E5E5.toInt()
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = borderColor; strokeWidth = 1f }
 
@@ -567,38 +570,34 @@ object InvoiceCanvasRenderer {
         canvas.drawRect(0f, 0f, pageW.toFloat(), pageH.toFloat(), fill)
         fill.color = headerBg
         canvas.drawRect(0f, 0f, pageW.toFloat(), 92f, fill)
-        fill.color = green
+        fill.color = accentArgb
         canvas.drawRect(0f, 92f, pageW.toFloat(), 97f, fill)
 
-        val bizName = business.name.ifBlank { "My Hisab" }
+        val bizName = business.name.ifBlank { "Abaya Bill" }
         canvas.drawText(ellipsize(bizName, 30), margin, 42f, tp(Color.WHITE, 20f, true))
         val bizSub = listOf(business.address, business.phone).filter { it.isNotBlank() }.joinToString(" • ")
-        if (bizSub.isNotBlank()) canvas.drawText(ellipsize(bizSub, 52), margin, 64f, tp(0xFFD1D5DB.toInt(), 10f))
-        canvas.drawText("ACCOUNT STATEMENT", pageW - margin, 42f, tp(Color.WHITE, 16f, true, Paint.Align.RIGHT))
-        canvas.drawText("Date: ${HisabCalculator.todayIso()}", pageW - margin, 64f, tp(0xFFD1D5DB.toInt(), 10f, false, Paint.Align.RIGHT))
+        if (bizSub.isNotBlank()) canvas.drawText(ellipsize(bizSub, 52), margin, 64f, tp(0xFFD4D4D4.toInt(), 10f))
+        canvas.drawText("CUSTOMER STATEMENT", pageW - margin, 42f, tp(Color.WHITE, 15f, true, Paint.Align.RIGHT))
+        canvas.drawText("Date: ${HisabCalculator.todayIso()}", pageW - margin, 64f, tp(0xFFD4D4D4.toInt(), 10f, false, Paint.Align.RIGHT))
 
-        var y = 118f
-        val statusColor = when (summary.kind) {
-            HisabBalanceKind.TO_RECEIVE -> green
-            HisabBalanceKind.TO_PAY -> red
-            HisabBalanceKind.SETTLED -> 0xFF334155.toInt()
+        var y = 116f
+        val statusColor = when {
+            summary.isPending -> green
+            summary.isAdvance -> accentArgb
+            else -> 0xFF606060.toInt()
         }
-        val statusText = when (summary.kind) {
-            HisabBalanceKind.TO_RECEIVE -> "To Receive (लेने हैं)"
-            HisabBalanceKind.TO_PAY -> "To Pay (देने हैं)"
-            HisabBalanceKind.SETTLED -> "Settled"
+        val statusText = when {
+            summary.isPending -> "To Receive"
+            summary.isAdvance -> "Advance"
+            else -> "Settled"
         }
 
-        fill.color = 0xFFF8FAFC.toInt()
-        val box = RectF(margin, y, pageW - margin, y + 66f)
-        canvas.drawRoundRect(box, 8f, 8f, fill)
-        canvas.drawText(summary.party.name, margin + 12f, y + 24f, tp(0xFF111827.toInt(), 14f, true))
-        val partySub = listOf(
-            if (summary.party.partyType == PartyType.CUSTOMER) "Customer" else "Supplier",
-            summary.party.mobile,
-            summary.party.category
-        ).filter { it.isNotBlank() }.joinToString(" • ")
-        canvas.drawText(partySub, margin + 12f, y + 44f, tp(0xFF64748B.toInt(), 10f))
+        fill.color = 0xFFF7F7F7.toInt()
+        canvas.drawRoundRect(RectF(margin, y, pageW - margin, y + 66f), 8f, 8f, fill)
+        canvas.drawText(summary.customer.name, margin + 12f, y + 24f, tp(0xFF0F0F0F.toInt(), 14f, true))
+        val sub = listOf(summary.customer.mobile, summary.customer.category, summary.customer.address)
+            .filter { it.isNotBlank() }.joinToString(" • ")
+        canvas.drawText(ellipsize(sub, 52), margin + 12f, y + 44f, tp(0xFF606060.toInt(), 10f))
         canvas.drawText(statusText, pageW - margin - 12f, y + 22f, tp(statusColor, 10f, true, Paint.Align.RIGHT))
         canvas.drawText(HisabCalculator.formatInr(summary.displayAmount), pageW - margin - 12f, y + 48f, tp(statusColor, 18f, true, Paint.Align.RIGHT))
 
@@ -608,14 +607,23 @@ object InvoiceCanvasRenderer {
             fill.color = headerBg
             c.drawRect(margin, topY, pageW - margin, topY + 24f, fill)
             c.drawText("DATE", margin + 8f, topY + 16f, tp(Color.WHITE, 9f, true))
-            c.drawText("NOTE", margin + 84f, topY + 16f, tp(Color.WHITE, 9f, true))
-            c.drawText("YOU GAVE", margin + 320f, topY + 16f, tp(Color.WHITE, 9f, true, Paint.Align.RIGHT))
-            c.drawText("YOU GOT", margin + 412f, topY + 16f, tp(Color.WHITE, 9f, true, Paint.Align.RIGHT))
+            c.drawText("DETAILS", margin + 84f, topY + 16f, tp(Color.WHITE, 9f, true))
+            c.drawText("BILL / GAVE", margin + 332f, topY + 16f, tp(Color.WHITE, 9f, true, Paint.Align.RIGHT))
+            c.drawText("RECEIVED", margin + 422f, topY + 16f, tp(Color.WHITE, 9f, true, Paint.Align.RIGHT))
             c.drawText("BALANCE", pageW - margin - 8f, topY + 16f, tp(Color.WHITE, 9f, true, Paint.Align.RIGHT))
         }
 
         drawHeaderRow(canvas, y)
         y += 24f
+
+        if (summary.customer.openingBalance > 0.005) {
+            canvas.drawText(HisabCalculator.formatMillisDate(summary.customer.createdAt), margin + 8f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f))
+            canvas.drawText("Opening Balance", margin + 84f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f, true))
+            canvas.drawText(HisabCalculator.formatInr(summary.customer.openingBalance), margin + 332f, y + 16f, tp(red, 9.5f, true, Paint.Align.RIGHT))
+            canvas.drawText(HisabCalculator.formatInr(summary.customer.openingBalance), pageW - margin - 8f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f, true, Paint.Align.RIGHT))
+            canvas.drawLine(margin, y + 24f, pageW - margin, y + 24f, line)
+            y += 24f
+        }
 
         rows.forEachIndexed { idx, row ->
             if (y > pageH - 72f) {
@@ -630,34 +638,182 @@ object InvoiceCanvasRenderer {
                 y += 24f
             }
             if (idx % 2 == 1) {
-                fill.color = 0xFFF8FAFC.toInt()
+                fill.color = 0xFFF7F7F7.toInt()
                 canvas.drawRect(margin, y, pageW - margin, y + 24f, fill)
             }
-            val e = row.entry
-            canvas.drawText(e.dateIso, margin + 8f, y + 16f, tp(0xFF1E293B.toInt(), 9.5f))
-            val noteTxt = e.note.ifBlank { if (e.isOpening) "Opening balance" else "—" }
-            canvas.drawText(ellipsize(noteTxt, 28), margin + 84f, y + 16f, tp(0xFF1E293B.toInt(), 9.5f))
-            if (e.entryType == HisabEntryType.GAVE) {
-                canvas.drawText(HisabCalculator.formatInr(e.amount), margin + 320f, y + 16f, tp(red, 9.5f, true, Paint.Align.RIGHT))
-            } else {
-                canvas.drawText(HisabCalculator.formatInr(e.amount), margin + 412f, y + 16f, tp(green, 9.5f, true, Paint.Align.RIGHT))
+            when (val ev = row.event) {
+                is CustomerTimelineEvent.InvoiceEvent -> {
+                    canvas.drawText(ev.invoice.dateIso, margin + 8f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f))
+                    canvas.drawText(ellipsize("Invoice #${ev.invoice.invoiceNo}", 30), margin + 84f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f))
+                    canvas.drawText(HisabCalculator.formatInr(ev.invoice.totalAmount), margin + 332f, y + 16f, tp(red, 9.5f, true, Paint.Align.RIGHT))
+                }
+                is CustomerTimelineEvent.LedgerEvent -> {
+                    canvas.drawText(ev.entry.dateIso, margin + 8f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f))
+                    val detail = ev.entry.note.ifBlank { if (ev.entry.entryType == CustomerEntryType.GAVE) "You Gave" else "You Got" }
+                    canvas.drawText(ellipsize(detail, 30), margin + 84f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f))
+                    if (ev.entry.entryType == CustomerEntryType.GAVE) {
+                        canvas.drawText(HisabCalculator.formatInr(ev.entry.amount), margin + 332f, y + 16f, tp(red, 9.5f, true, Paint.Align.RIGHT))
+                    } else {
+                        canvas.drawText(HisabCalculator.formatInr(ev.entry.amount), margin + 422f, y + 16f, tp(green, 9.5f, true, Paint.Align.RIGHT))
+                    }
+                }
             }
-            val runTag = when {
-                row.runningBalance > 0.005 -> " Rec"
-                row.runningBalance < -0.005 -> " Pay"
-                else -> ""
-            }
-            canvas.drawText(HisabCalculator.formatInr(abs(row.runningBalance)) + runTag, pageW - margin - 8f, y + 16f, tp(0xFF1E293B.toInt(), 9.5f, true, Paint.Align.RIGHT))
+            canvas.drawText(HisabCalculator.formatSignedInr(row.runningBalance), pageW - margin - 8f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f, true, Paint.Align.RIGHT))
             canvas.drawLine(margin, y + 24f, pageW - margin, y + 24f, line)
             y += 24f
         }
 
-        canvas.drawText("Generated offline by Abaya Bill • My Hisab", margin, pageH - 28f, tp(0xFF64748B.toInt(), 9f))
+        canvas.drawText("Generated offline by Abaya Bill", margin, pageH - 28f, tp(0xFF606060.toInt(), 9f))
         doc.finishPage(page)
 
         val dir = File(context.cacheDir, "pdfs").apply { mkdirs() }
-        val safe = summary.party.name.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "Party" }
-        val out = File(dir, "Hisab-Statement-$safe.pdf")
+        val safe = summary.customer.name.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "Customer" }
+        val out = File(dir, "Customer-Statement-$safe.pdf")
+        FileOutputStream(out).use { doc.writeTo(it) }
+        doc.close()
+        return out
+    }
+
+    fun exportWorkerStatementPdf(
+        context: Context,
+        business: BusinessDetails,
+        summary: WorkerSummary,
+        rows: List<WorkerTimelineRow>,
+        accentArgb: Int = 0xFFEA580C.toInt(),
+    ): File {
+        val tf = devanagariTypeface(context)
+        val boldTf = Typeface.create(tf, Typeface.BOLD)
+        val pageW = 595
+        val pageH = 842
+        val margin = 36f
+
+        val doc = PdfDocument()
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+        var canvas = page.canvas
+
+        val green = 0xFF16A34A.toInt()
+        val red = 0xFFDC2626.toInt()
+        val headerBg = 0xFF0F0F0F.toInt()
+        val borderColor = 0xFFE5E5E5.toInt()
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = borderColor; strokeWidth = 1f }
+
+        fun tp(color: Int, size: Float, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color
+                textSize = size
+                typeface = if (bold) boldTf else tf
+                textAlign = align
+            }
+
+        fill.color = Color.WHITE
+        canvas.drawRect(0f, 0f, pageW.toFloat(), pageH.toFloat(), fill)
+        fill.color = headerBg
+        canvas.drawRect(0f, 0f, pageW.toFloat(), 92f, fill)
+        fill.color = accentArgb
+        canvas.drawRect(0f, 92f, pageW.toFloat(), 97f, fill)
+
+        val bizName = business.name.ifBlank { "Abaya Bill" }
+        canvas.drawText(ellipsize(bizName, 30), margin, 42f, tp(Color.WHITE, 20f, true))
+        val bizSub = listOf(business.address, business.phone).filter { it.isNotBlank() }.joinToString(" • ")
+        if (bizSub.isNotBlank()) canvas.drawText(ellipsize(bizSub, 52), margin, 64f, tp(0xFFD4D4D4.toInt(), 10f))
+        canvas.drawText("WORKER STATEMENT", pageW - margin, 42f, tp(Color.WHITE, 15f, true, Paint.Align.RIGHT))
+        canvas.drawText("Date: ${HisabCalculator.todayIso()}", pageW - margin, 64f, tp(0xFFD4D4D4.toInt(), 10f, false, Paint.Align.RIGHT))
+
+        var y = 116f
+        val statusColor = if (summary.isPending) red else if (summary.isAdvance) green else 0xFF606060.toInt()
+        val statusLabel = when {
+            summary.isPending -> "Balance to Pay"
+            summary.isAdvance -> "Advance Given"
+            else -> "Settled"
+        }
+
+        fill.color = 0xFFF7F7F7.toInt()
+        canvas.drawRoundRect(RectF(margin, y, pageW - margin, y + 74f), 8f, 8f, fill)
+        canvas.drawText(summary.worker.name, margin + 12f, y + 24f, tp(0xFF0F0F0F.toInt(), 14f, true))
+        val wSub = listOf(summary.worker.role, summary.worker.phone).filter { it.isNotBlank() }.joinToString(" • ")
+        canvas.drawText(wSub, margin + 12f, y + 42f, tp(0xFF606060.toInt(), 10f))
+        canvas.drawText(
+            "Total Earned: ${HisabCalculator.formatInr(summary.totalEarned)}  •  Paid: ${HisabCalculator.formatInr(summary.totalPaid)}",
+            margin + 12f,
+            y + 60f,
+            tp(0xFF0F0F0F.toInt(), 9.5f, true),
+        )
+        canvas.drawText(statusLabel, pageW - margin - 12f, y + 24f, tp(statusColor, 10f, true, Paint.Align.RIGHT))
+        val balText = if (summary.isAdvance) "Advance ${HisabCalculator.formatInr(summary.displayAmount)}"
+        else HisabCalculator.formatInr(summary.displayAmount)
+        canvas.drawText(balText, pageW - margin - 12f, y + 50f, tp(statusColor, 16f, true, Paint.Align.RIGHT))
+
+        y += 90f
+
+        fun drawHeaderRow(c: Canvas, topY: Float) {
+            fill.color = headerBg
+            c.drawRect(margin, topY, pageW - margin, topY + 24f, fill)
+            c.drawText("DATE", margin + 8f, topY + 16f, tp(Color.WHITE, 9f, true))
+            c.drawText("WORK / PAYMENT", margin + 84f, topY + 16f, tp(Color.WHITE, 9f, true))
+            c.drawText("EARNED", margin + 340f, topY + 16f, tp(Color.WHITE, 9f, true, Paint.Align.RIGHT))
+            c.drawText("PAID", margin + 422f, topY + 16f, tp(Color.WHITE, 9f, true, Paint.Align.RIGHT))
+            c.drawText("BALANCE", pageW - margin - 8f, topY + 16f, tp(Color.WHITE, 9f, true, Paint.Align.RIGHT))
+        }
+
+        drawHeaderRow(canvas, y)
+        y += 24f
+
+        if (summary.worker.openingBalance > 0.005) {
+            canvas.drawText(HisabCalculator.formatMillisDate(summary.worker.createdAt), margin + 8f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f))
+            canvas.drawText("Opening Balance", margin + 84f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f, true))
+            canvas.drawText(HisabCalculator.formatInr(summary.worker.openingBalance), margin + 340f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f, true, Paint.Align.RIGHT))
+            canvas.drawText(HisabCalculator.formatInr(summary.worker.openingBalance), pageW - margin - 8f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f, true, Paint.Align.RIGHT))
+            canvas.drawLine(margin, y + 24f, pageW - margin, y + 24f, line)
+            y += 24f
+        }
+
+        rows.forEachIndexed { idx, row ->
+            if (y > pageH - 72f) {
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                canvas = page.canvas
+                fill.color = Color.WHITE
+                canvas.drawRect(0f, 0f, pageW.toFloat(), pageH.toFloat(), fill)
+                y = 40f
+                drawHeaderRow(canvas, y)
+                y += 24f
+            }
+            if (idx % 2 == 1) {
+                fill.color = 0xFFF7F7F7.toInt()
+                canvas.drawRect(margin, y, pageW - margin, y + 24f, fill)
+            }
+            when (val ev = row.event) {
+                is WorkerTimelineEvent.WorkEvent -> {
+                    val w = ev.work
+                    canvas.drawText(w.dateIso, margin + 8f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f))
+                    val desc = "${w.pieceName} (${HisabCalculator.formatQty(w.pieces)} × ${HisabCalculator.formatInr(w.ratePerPiece)})"
+                    canvas.drawText(ellipsize(desc, 34), margin + 84f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f))
+                    canvas.drawText(HisabCalculator.formatInr(w.amount), margin + 340f, y + 16f, tp(red, 9.5f, true, Paint.Align.RIGHT))
+                }
+                is WorkerTimelineEvent.PaymentEvent -> {
+                    val p = ev.payment
+                    canvas.drawText(p.dateIso, margin + 8f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f))
+                    val desc = p.note.ifBlank { "Payment given" }
+                    canvas.drawText(ellipsize(desc, 34), margin + 84f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f))
+                    canvas.drawText(HisabCalculator.formatInr(p.amount), margin + 422f, y + 16f, tp(green, 9.5f, true, Paint.Align.RIGHT))
+                }
+            }
+            val runTxt = if (row.runningBalance < -0.005) "Adv ${HisabCalculator.formatInr(abs(row.runningBalance))}"
+            else HisabCalculator.formatInr(row.runningBalance)
+            canvas.drawText(runTxt, pageW - margin - 8f, y + 16f, tp(0xFF0F0F0F.toInt(), 9.5f, true, Paint.Align.RIGHT))
+            canvas.drawLine(margin, y + 24f, pageW - margin, y + 24f, line)
+            y += 24f
+        }
+
+        canvas.drawText("Generated offline by Abaya Bill • Workers Ledger", margin, pageH - 28f, tp(0xFF606060.toInt(), 9f))
+        doc.finishPage(page)
+
+        val dir = File(context.cacheDir, "pdfs").apply { mkdirs() }
+        val safe = summary.worker.name.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "Worker" }
+        val out = File(dir, "Worker-Statement-$safe.pdf")
         FileOutputStream(out).use { doc.writeTo(it) }
         doc.close()
         return out

@@ -1,37 +1,47 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppDatabase
-import com.example.data.local.BillingCustomerEntity
-import com.example.data.local.BillingCustomerSummary
 import com.example.data.local.BillingInvoiceEntity
-import com.example.data.local.BillingPaymentEntity
+import com.example.data.local.CustomerEntity
+import com.example.data.local.CustomerLedgerEntryEntity
+import com.example.data.local.CustomerSummary
+import com.example.data.local.CustomerTimelineRow
+import com.example.data.local.CustomersTotals
 import com.example.data.local.HisabCalculator
-import com.example.data.local.HisabEntryEntity
-import com.example.data.local.HisabEntryType
-import com.example.data.local.HisabLedgerRow
-import com.example.data.local.HisabPartyEntity
-import com.example.data.local.HisabPartySummary
-import com.example.data.local.HisabTotals
 import com.example.data.local.InvoiceLineItem
-import com.example.data.local.PartyType
+import com.example.data.local.PieceRateMemoryEntity
+import com.example.data.local.WorkerEntity
+import com.example.data.local.WorkerPaymentEntity
+import com.example.data.local.WorkerSummary
+import com.example.data.local.WorkerTimelineRow
+import com.example.data.local.WorkerWorkEntryEntity
+import com.example.data.local.WorkersTotals
 import com.example.data.prefs.AppPreferences
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.BusinessDetails
-import com.example.data.prefs.DriveBackupConfig
 import com.example.data.prefs.UpiProfile
 import com.example.data.repository.AppRepository
 import com.example.pdf.InvoiceCanvasRenderer
 import com.example.pdf.InvoiceRenderModel
+import com.example.ui.theme.AppAccent
 import com.example.ui.theme.AppThemeMode
-import com.example.ui.theme.AppThemePreset
 import com.example.util.BackupManager
+import com.example.util.DriveAuthResult
+import com.example.util.DriveBackupFile
 import com.example.util.FullBackupSnapshot
-import com.example.util.ReminderHelper
+import com.example.util.GoogleDriveBackupManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -62,81 +72,145 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = AppSettings(),
     )
 
-    // ---- Billing Flows ----
-    val billingCustomers: StateFlow<List<BillingCustomerEntity>> = repository.billingCustomers.stateIn(
+    // ---- Unified Customers & Invoices ----
+    val customers: StateFlow<List<CustomerEntity>> = repository.customers.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList(),
     )
 
-    val billingInvoices: StateFlow<List<BillingInvoiceEntity>> = repository.billingInvoices.stateIn(
+    val customerLedgerEntries: StateFlow<List<CustomerLedgerEntryEntity>> = repository.customerLedgerEntries.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList(),
     )
 
-    val billingPayments: StateFlow<List<BillingPaymentEntity>> = repository.billingPayments.stateIn(
+    val invoices: StateFlow<List<BillingInvoiceEntity>> = repository.invoices.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList(),
     )
 
-    val billingCustomerSummaries: StateFlow<List<BillingCustomerSummary>> = combine(
-        repository.billingCustomers,
-        repository.billingInvoices,
-        repository.billingPayments,
-    ) { customers, invoices, payments ->
-        customers.map { c -> HisabCalculator.calculateBillingCustomerSummary(c, invoices, payments) }
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList(),
-    )
-
-    // ---- My Hisab Flows ----
-    val hisabParties: StateFlow<List<HisabPartyEntity>> = repository.hisabParties.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList(),
-    )
-
-    val hisabEntries: StateFlow<List<HisabEntryEntity>> = repository.hisabEntries.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList(),
-    )
-
-    val hisabPartySummaries: StateFlow<List<HisabPartySummary>> = combine(
-        repository.hisabParties,
-        repository.hisabEntries,
-    ) { parties, entries ->
-        val byParty = entries.groupBy { it.partyId }
+    val customerSummaries: StateFlow<List<CustomerSummary>> = combine(
+        repository.customers,
+        repository.invoices,
+        repository.customerLedgerEntries,
+    ) { custList, invList, entryList ->
         val today = HisabCalculator.todayIso()
-        parties.map { p -> HisabCalculator.calculateHisabPartySummary(p, byParty[p.id].orEmpty(), today) }
+        custList.map { c ->
+            HisabCalculator.calculateCustomerSummary(c, invList, entryList, today)
+        }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList(),
     )
 
-    val hisabTotals: StateFlow<HisabTotals> = combine(
-        hisabPartySummaries,
+    val customersTotals: StateFlow<CustomersTotals> = combine(
+        customerSummaries,
         settings,
-    ) { summaries, _ ->
-        HisabCalculator.calculateHisabTotals(summaries)
+    ) { list, _ ->
+        HisabCalculator.calculateCustomersTotals(list)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = HisabTotals(),
+        initialValue = CustomersTotals(),
     )
 
+    // ---- Workers & Piece-work ----
+    val workers: StateFlow<List<WorkerEntity>> = repository.workers.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList(),
+    )
+
+    val workerWorkEntries: StateFlow<List<WorkerWorkEntryEntity>> = repository.workerWorkEntries.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList(),
+    )
+
+    val workerPayments: StateFlow<List<WorkerPaymentEntity>> = repository.workerPayments.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList(),
+    )
+
+    val pieceRates: StateFlow<List<PieceRateMemoryEntity>> = repository.pieceRates.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList(),
+    )
+
+    val workerSummaries: StateFlow<List<WorkerSummary>> = combine(
+        repository.workers,
+        repository.workerWorkEntries,
+        repository.workerPayments,
+    ) { workerList, workList, payList ->
+        val today = HisabCalculator.todayIso()
+        workerList.map { w ->
+            HisabCalculator.calculateWorkerSummary(w, workList, payList, today)
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList(),
+    )
+
+    val workersTotals: StateFlow<WorkersTotals> = combine(
+        workerSummaries,
+        settings,
+    ) { list, _ ->
+        HisabCalculator.calculateWorkersTotals(list)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = WorkersTotals(),
+    )
+
+    /**
+     * Suggestions for "Piece name" in Add Work: combines earlier piece names + product names from invoices.
+     */
+    val pieceNameSuggestions: StateFlow<List<String>> = combine(
+        repository.pieceRates,
+        repository.workerWorkEntries,
+        repository.invoices,
+    ) { rates, workEntries, invList ->
+        val seen = LinkedHashMap<String, String>()
+        rates.forEach { seen.putIfAbsent(it.pieceNameKey, it.displayName) }
+        workEntries.forEach {
+            val clean = it.pieceName.trim()
+            if (clean.isNotEmpty()) seen.putIfAbsent(clean.lowercase(), clean)
+        }
+        invList.forEach { inv ->
+            HisabCalculator.parseItems(inv.itemsJson).forEach { item ->
+                val clean = item.name.trim()
+                if (clean.isNotEmpty()) seen.putIfAbsent(clean.lowercase(), clean)
+            }
+        }
+        seen.values.toList()
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList(),
+    )
+
+    // ---- UI Transient States ----
     private val _pdfExportState = MutableStateFlow(PdfExportUiState.IDLE)
     val pdfExportState: StateFlow<PdfExportUiState> = _pdfExportState.asStateFlow()
+
+    private val _driveBusy = MutableStateFlow(false)
+    val driveBusy: StateFlow<Boolean> = _driveBusy.asStateFlow()
+
+    private val _driveBackups = MutableStateFlow<List<DriveBackupFile>?>(null)
+    val driveBackups: StateFlow<List<DriveBackupFile>?> = _driveBackups.asStateFlow()
+
+    private var pendingDriveConsentEmail: String = ""
 
     private val _pendingRestoreSnapshot = MutableStateFlow<FullBackupSnapshot?>(null)
     val pendingRestoreSnapshot: StateFlow<FullBackupSnapshot?> = _pendingRestoreSnapshot.asStateFlow()
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 10)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private fun toast(text: String) {
@@ -144,8 +218,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ---- Settings & Appearance ----
-    fun updateAppearance(mode: AppThemeMode, preset: AppThemePreset) = viewModelScope.launch {
-        repository.updateAppearance(mode, preset)
+    fun updateAppearance(mode: AppThemeMode, accent: AppAccent) = viewModelScope.launch {
+        repository.updateAppearance(mode, accent)
         toast("Appearance updated")
     }
 
@@ -154,9 +228,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toast("Business details saved")
     }
 
-    fun updateDriveConfig(config: DriveBackupConfig) = viewModelScope.launch {
-        repository.updateDriveConfig(config)
-        toast(if (config.connected) "Google Drive settings saved" else "Drive settings updated")
+    fun updateInvoiceDefaults(designId: String, colorId: String, prefix: String) = viewModelScope.launch {
+        repository.updateInvoiceDefaults(designId, colorId, prefix)
+        toast("Invoice defaults saved")
     }
 
     fun updateUpiProfile(profile: UpiProfile) = viewModelScope.launch {
@@ -171,60 +245,265 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun addCustomWorkerRole(role: String) = viewModelScope.launch {
+        if (role.trim().isNotBlank()) {
+            repository.addCustomWorkerRole(role.trim())
+            toast("Role added")
+        }
+    }
+
     fun setAlertDaysThreshold(days: Int) = viewModelScope.launch {
         repository.setAlertDaysThreshold(days)
     }
 
-    // ---- Billing Customers & Payments ----
-    fun saveBillingCustomer(
+    fun setAutoBackupWeekly(enabled: Boolean) = viewModelScope.launch {
+        repository.setAutoBackupWeekly(enabled)
+    }
+
+    // ---- Unified Customers ----
+    fun saveCustomer(
         id: Long = 0L,
         name: String,
-        phone: String,
+        mobile: String,
+        category: String,
+        openingBalance: Double,
         address: String,
+        notes: String,
+        createdAt: Long = System.currentTimeMillis(),
         onSaved: (Long) -> Unit = {},
     ) = viewModelScope.launch {
-        val clean = name.trim()
-        if (clean.isBlank()) {
+        val cleanName = name.trim()
+        val cleanMobile = mobile.trim()
+        if (cleanName.isBlank()) {
             toast("Customer name is required")
             return@launch
         }
-        val savedId = repository.saveBillingCustomer(
-            BillingCustomerEntity(
+        if (cleanMobile.isBlank()) {
+            toast("Mobile number is required")
+            return@launch
+        }
+        val savedId = repository.saveCustomer(
+            CustomerEntity(
                 id = id,
-                name = clean,
-                phone = phone.trim(),
+                name = cleanName,
+                mobile = cleanMobile,
+                category = category.trim().ifBlank { "General" },
+                openingBalance = HisabCalculator.round2(openingBalance.coerceAtLeast(0.0)),
                 address = address.trim(),
+                notes = notes.trim(),
+                createdAt = createdAt,
             )
         )
-        toast(if (id == 0L) "Customer created" else "Customer updated")
+        toast(if (id == 0L) "$cleanName added" else "$cleanName updated")
         onSaved(savedId)
     }
 
-    fun deleteBillingCustomer(customer: BillingCustomerEntity) = viewModelScope.launch {
-        repository.deleteBillingCustomer(customer)
-        toast("Customer deleted")
+    fun deleteCustomer(customer: CustomerEntity) = viewModelScope.launch {
+        repository.deleteCustomer(customer)
+        toast("${customer.name} deleted")
     }
 
-    fun addBillingPayment(customerId: Long, amount: Double, note: String) = viewModelScope.launch {
+    fun saveCustomerLedgerEntry(
+        entryId: Long = 0L,
+        customerId: Long,
+        entryType: String,
+        amount: Double,
+        note: String,
+        dateIso: String,
+    ) = viewModelScope.launch {
+        val rounded = HisabCalculator.round2(amount)
+        if (rounded <= 0.0) {
+            toast("Enter a valid amount greater than 0")
+            return@launch
+        }
+        val cleanDate = dateIso.ifBlank { HisabCalculator.todayIso() }
+        repository.saveCustomerLedgerEntry(
+            CustomerLedgerEntryEntity(
+                id = entryId,
+                customerId = customerId,
+                entryType = entryType,
+                amount = rounded,
+                note = note.trim(),
+                dateIso = cleanDate,
+                dateMillis = HisabCalculator.isoToMillis(cleanDate),
+            )
+        )
+        toast(if (entryId == 0L) "Entry saved" else "Entry updated")
+    }
+
+    fun deleteCustomerLedgerEntry(entryId: Long) = viewModelScope.launch {
+        repository.deleteCustomerLedgerEntry(entryId)
+        toast("Entry deleted")
+    }
+
+    fun customerTimelineFor(customer: CustomerEntity): List<CustomerTimelineRow> {
+        return HisabCalculator.calculateCustomerTimeline(customer, invoices.value, customerLedgerEntries.value)
+    }
+
+    fun shareCustomerStatementPdf(context: Context, summary: CustomerSummary) = viewModelScope.launch {
+        _pdfExportState.value = PdfExportUiState.GENERATING
+        val rows = customerTimelineFor(summary.customer)
+        val accentArgb = settings.value.accent.lightPrimary.toArgb()
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                InvoiceCanvasRenderer.exportCustomerStatementPdf(
+                    context = context,
+                    business = settings.value.business,
+                    summary = summary,
+                    rows = rows,
+                    accentArgb = accentArgb,
+                )
+            }
+        }
+        result.onSuccess { file ->
+            _pdfExportState.value = PdfExportUiState.READY
+            delay(500L)
+            _pdfExportState.value = PdfExportUiState.IDLE
+            InvoiceCanvasRenderer.sharePdf(context, file, "Statement - ${summary.customer.name}")
+        }.onFailure {
+            _pdfExportState.value = PdfExportUiState.IDLE
+            toast("Could not generate statement PDF")
+        }
+    }
+
+    // ---- Workers & Piece-work ----
+    fun saveWorker(
+        id: Long = 0L,
+        name: String,
+        phone: String,
+        role: String,
+        openingBalance: Double,
+        notes: String,
+        createdAt: Long = System.currentTimeMillis(),
+        onSaved: (Long) -> Unit = {},
+    ) = viewModelScope.launch {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            toast("Worker name is required")
+            return@launch
+        }
+        val savedId = repository.saveWorker(
+            WorkerEntity(
+                id = id,
+                name = cleanName,
+                phone = phone.trim(),
+                role = role.trim().ifBlank { "Tailor" },
+                openingBalance = HisabCalculator.round2(openingBalance),
+                notes = notes.trim(),
+                createdAt = createdAt,
+            )
+        )
+        toast(if (id == 0L) "$cleanName added" else "$cleanName updated")
+        onSaved(savedId)
+    }
+
+    fun deleteWorker(worker: WorkerEntity) = viewModelScope.launch {
+        repository.deleteWorker(worker)
+        toast("${worker.name} deleted")
+    }
+
+    fun lastRateForPiece(pieceName: String): Double? {
+        val key = pieceName.trim().lowercase()
+        if (key.isEmpty()) return null
+        return pieceRates.value.find { it.pieceNameKey == key }?.lastRate
+    }
+
+    fun saveWorkerWorkEntry(
+        entryId: Long = 0L,
+        workerId: Long,
+        pieceName: String,
+        pieces: Double,
+        ratePerPiece: Double,
+        dateIso: String,
+    ) = viewModelScope.launch {
+        val cleanPiece = pieceName.trim()
+        val cleanPieces = HisabCalculator.round2(pieces)
+        val cleanRate = HisabCalculator.round2(ratePerPiece)
+        if (cleanPiece.isBlank() || cleanPieces <= 0.0 || cleanRate <= 0.0) {
+            toast("Enter piece name, pieces, and rate")
+            return@launch
+        }
+        val amount = HisabCalculator.round2(cleanPieces * cleanRate)
+        val cleanDate = dateIso.ifBlank { HisabCalculator.todayIso() }
+        repository.saveWorkerWorkEntry(
+            WorkerWorkEntryEntity(
+                id = entryId,
+                workerId = workerId,
+                pieceName = cleanPiece,
+                pieces = cleanPieces,
+                ratePerPiece = cleanRate,
+                amount = amount,
+                dateIso = cleanDate,
+                dateMillis = HisabCalculator.isoToMillis(cleanDate),
+            )
+        )
+        toast(if (entryId == 0L) "Work added (${HisabCalculator.formatInr(amount)})" else "Work updated")
+    }
+
+    fun deleteWorkerWorkEntry(id: Long) = viewModelScope.launch {
+        repository.deleteWorkerWorkEntry(id)
+        toast("Work entry deleted")
+    }
+
+    fun saveWorkerPayment(
+        paymentId: Long = 0L,
+        workerId: Long,
+        amount: Double,
+        note: String,
+        dateIso: String,
+    ) = viewModelScope.launch {
         val rounded = HisabCalculator.round2(amount)
         if (rounded <= 0.0) {
             toast("Enter a valid payment amount")
             return@launch
         }
-        repository.saveBillingPayment(
-            BillingPaymentEntity(
-                customerId = customerId,
-                dateIso = HisabCalculator.todayIso(),
+        val cleanDate = dateIso.ifBlank { HisabCalculator.todayIso() }
+        repository.saveWorkerPayment(
+            WorkerPaymentEntity(
+                id = paymentId,
+                workerId = workerId,
                 amount = rounded,
                 note = note.trim(),
+                dateIso = cleanDate,
+                dateMillis = HisabCalculator.isoToMillis(cleanDate),
             )
         )
-        toast("Payment added")
+        toast(if (paymentId == 0L) "Payment saved" else "Payment updated")
     }
 
-    fun deleteBillingPayment(paymentId: Long) = viewModelScope.launch {
-        repository.deleteBillingPayment(paymentId)
+    fun deleteWorkerPayment(id: Long) = viewModelScope.launch {
+        repository.deleteWorkerPayment(id)
         toast("Payment deleted")
+    }
+
+    fun workerTimelineFor(worker: WorkerEntity): List<WorkerTimelineRow> {
+        return HisabCalculator.calculateWorkerTimeline(worker, workerWorkEntries.value, workerPayments.value)
+    }
+
+    fun shareWorkerStatementPdf(context: Context, summary: WorkerSummary) = viewModelScope.launch {
+        _pdfExportState.value = PdfExportUiState.GENERATING
+        val rows = workerTimelineFor(summary.worker)
+        val accentArgb = settings.value.accent.lightPrimary.toArgb()
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                InvoiceCanvasRenderer.exportWorkerStatementPdf(
+                    context = context,
+                    business = settings.value.business,
+                    summary = summary,
+                    rows = rows,
+                    accentArgb = accentArgb,
+                )
+            }
+        }
+        result.onSuccess { file ->
+            _pdfExportState.value = PdfExportUiState.READY
+            delay(500L)
+            _pdfExportState.value = PdfExportUiState.IDLE
+            InvoiceCanvasRenderer.sharePdf(context, file, "Worker Statement - ${summary.worker.name}")
+        }.onFailure {
+            _pdfExportState.value = PdfExportUiState.IDLE
+            toast("Could not generate worker statement PDF")
+        }
     }
 
     // ---- Billing Invoices ----
@@ -251,18 +530,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val colorId: String
 
         if (existingInvoice != null) {
-            // Preserve existing design, color, and invoice number on edit!
+            // Preserve existing design, color, and number on edit
             finalNo = invoiceNo.trim().ifBlank { existingInvoice.invoiceNo }
             designId = existingInvoice.designId
             colorId = existingInvoice.colorId
         } else {
             val allocated = repository.allocateNextInvoiceNo()
-            val typedInt = invoiceNo.trim().toIntOrNull()
-            if (typedInt != null && typedInt >= allocated) {
-                repository.ensureNextInvoiceAtLeast(typedInt + 1)
+            val typedNum = HisabCalculator.extractNumericSuffix(invoiceNo)
+            if (typedNum != null && typedNum >= allocated) {
+                repository.ensureNextInvoiceAtLeast(typedNum + 1)
                 finalNo = invoiceNo.trim()
             } else {
-                finalNo = invoiceNo.trim().ifBlank { HisabCalculator.padInvoiceNo(allocated) }
+                finalNo = invoiceNo.trim().ifBlank {
+                    HisabCalculator.formatInvoiceNumber(currentSettings.invoicePrefix, allocated)
+                }
             }
             designId = currentSettings.defaultDesignId
             colorId = currentSettings.defaultColorId
@@ -283,7 +564,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             totalQty = HisabCalculator.calculateInvoiceQty(validItems),
             createdAt = existingInvoice?.createdAt ?: System.currentTimeMillis(),
         )
-        val savedId = repository.saveBillingInvoice(entity)
+        val savedId = repository.saveInvoice(entity)
         toast(if (existingInvoice == null) "Invoice #$finalNo saved" else "Invoice #$finalNo updated")
         onSaved(savedId)
     }
@@ -296,7 +577,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteInvoice(invoiceId: Long) = viewModelScope.launch {
         // Deliberately NEVER decrements nextInvoiceNo so deleted numbers are never reused
-        repository.deleteBillingInvoice(invoiceId)
+        repository.deleteInvoice(invoiceId)
         toast("Invoice deleted")
     }
 
@@ -308,7 +589,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         result.onSuccess { file ->
             _pdfExportState.value = PdfExportUiState.READY
-            delay(650L)
+            delay(600L)
             _pdfExportState.value = PdfExportUiState.IDLE
             InvoiceCanvasRenderer.sharePdf(context, file, "Invoice #${invoice.invoiceNo}")
         }.onFailure {
@@ -317,178 +598,157 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- My Hisab Ledger ----
-    fun saveHisabParty(
-        id: Long = 0L,
-        name: String,
-        partyType: String,
-        mobile: String,
-        category: String,
-        openingBalance: Double,
-        address: String,
-        notes: String,
-        onSaved: (Long) -> Unit = {},
-    ) = viewModelScope.launch {
-        val cleanName = name.trim()
-        val cleanMobile = mobile.trim()
-        if (cleanName.isBlank()) {
-            toast("Party name is required")
-            return@launch
-        }
-        if (cleanMobile.isBlank()) {
-            toast("Mobile number is required")
-            return@launch
-        }
-
-        val partyId = repository.saveHisabParty(
-            HisabPartyEntity(
-                id = id,
-                name = cleanName,
-                partyType = partyType,
-                mobile = cleanMobile,
-                category = category.trim().ifBlank { "General" },
-                address = address.trim(),
-                notes = notes.trim(),
-            )
+    // ---- Local & Google Drive Backup / Atomic Restore ----
+    private suspend fun buildSnapshotJson(): String {
+        val cfg = repository.getSettingsSnapshot()
+        val snap = FullBackupSnapshot(
+            business = cfg.business,
+            themeMode = cfg.themeMode,
+            accent = cfg.accent,
+            invoicePrefix = cfg.invoicePrefix,
+            nextInvoiceNo = cfg.nextInvoiceNo,
+            defaultDesignId = cfg.defaultDesignId,
+            defaultColorId = cfg.defaultColorId,
+            alertDaysThreshold = cfg.alertDaysThreshold,
+            upi = cfg.upi,
+            customCategories = cfg.customCategories,
+            customWorkerRoles = cfg.customWorkerRoles,
+            customers = repository.getAllCustomersOnce(),
+            customerLedgerEntries = repository.getAllCustomerLedgerEntriesOnce(),
+            invoices = repository.getAllInvoicesOnce(),
+            workers = repository.getAllWorkersOnce(),
+            workerWorkEntries = repository.getAllWorkerWorkEntriesOnce(),
+            workerPayments = repository.getAllWorkerPaymentsOnce(),
+            pieceRates = repository.getAllPieceRatesOnce(),
         )
-
-        val cleanOpening = HisabCalculator.round2(openingBalance)
-        if (id == 0L && cleanOpening > 0.0) {
-            // Opening balance counts as first entry:
-            // Customer opening -> GAVE (they owe me), Supplier opening -> GOT (I owe them)
-            val entryType = if (partyType == PartyType.CUSTOMER) HisabEntryType.GAVE else HisabEntryType.GOT
-            val today = HisabCalculator.todayIso()
-            repository.saveHisabEntry(
-                HisabEntryEntity(
-                    partyId = partyId,
-                    entryType = entryType,
-                    amount = cleanOpening,
-                    note = "Opening balance",
-                    dateIso = today,
-                    dateMillis = HisabCalculator.isoToMillis(today),
-                    isOpening = true,
-                )
-            )
-        }
-        toast(if (id == 0L) "$cleanName added to My Hisab" else "$cleanName updated")
-        onSaved(partyId)
+        return BackupManager.toJson(snap)
     }
 
-    fun deleteHisabParty(party: HisabPartyEntity) = viewModelScope.launch {
-        repository.deleteHisabParty(party)
-        toast("${party.name} deleted")
-    }
-
-    fun saveHisabEntry(
-        entryId: Long = 0L,
-        partyId: Long,
-        entryType: String,
-        amount: Double,
-        note: String,
-        dateIso: String,
-        isOpening: Boolean = false,
-    ) = viewModelScope.launch {
-        val rounded = HisabCalculator.round2(amount)
-        if (rounded <= 0.0) {
-            toast("Enter a valid amount greater than 0")
-            return@launch
-        }
-        val cleanDate = dateIso.ifBlank { HisabCalculator.todayIso() }
-        repository.saveHisabEntry(
-            HisabEntryEntity(
-                id = entryId,
-                partyId = partyId,
-                entryType = entryType,
-                amount = rounded,
-                note = note.trim(),
-                dateIso = cleanDate,
-                dateMillis = HisabCalculator.isoToMillis(cleanDate),
-                isOpening = isOpening,
-            )
-        )
-        toast(if (entryId == 0L) "Entry saved" else "Entry updated")
-    }
-
-    fun deleteHisabEntry(entryId: Long) = viewModelScope.launch {
-        repository.deleteHisabEntry(entryId)
-        toast("Entry deleted")
-    }
-
-    fun importBillingCustomersToHisab() = viewModelScope.launch {
-        val billing = repository.getBillingCustomersOnce()
-        val existing = repository.getHisabPartiesOnce()
-        val existingKeys = existing.map { "${it.name.lowercase()}|${it.mobile.filter(Char::isDigit)}" }.toSet()
-        var imported = 0
-        for (c in billing) {
-            val key = "${c.name.lowercase()}|${c.phone.filter(Char::isDigit)}"
-            if (key !in existingKeys) {
-                repository.saveHisabParty(
-                    HisabPartyEntity(
-                        name = c.name,
-                        partyType = PartyType.CUSTOMER,
-                        mobile = c.phone.ifBlank { "N/A" },
-                        category = "Customer",
-                        address = c.address,
-                        notes = "Imported from billing customers",
-                    )
-                )
-                imported++
-            }
-        }
-        toast(if (imported > 0) "Imported $imported billing customer(s) into My Hisab" else "All billing customers are already in My Hisab")
-    }
-
-    fun hisabRowsForParty(partyId: Long, allEntries: List<HisabEntryEntity>): List<HisabLedgerRow> {
-        return HisabCalculator.calculateHisabRunningLedger(allEntries.filter { it.partyId == partyId })
-    }
-
-    fun shareHisabStatementPdf(context: Context, summary: HisabPartySummary) = viewModelScope.launch {
-        _pdfExportState.value = PdfExportUiState.GENERATING
-        val rows = hisabRowsForParty(summary.party.id, hisabEntries.value)
-        val result = withContext(Dispatchers.IO) {
-            runCatching {
-                InvoiceCanvasRenderer.exportHisabStatementPdf(context, settings.value.business, summary, rows)
-            }
-        }
-        result.onSuccess { file ->
-            _pdfExportState.value = PdfExportUiState.READY
-            delay(500L)
-            _pdfExportState.value = PdfExportUiState.IDLE
-            InvoiceCanvasRenderer.sharePdf(context, file, "Statement - ${summary.party.name}")
-        }.onFailure {
-            _pdfExportState.value = PdfExportUiState.IDLE
-            toast("Could not generate statement PDF")
-        }
-    }
-
-    // ---- Backup & Safe Confirmed Atomic Restore ----
     fun exportBackupToUri(uri: Uri) = viewModelScope.launch {
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                val cfg = repository.getSettingsSnapshot()
-                val snapshot = FullBackupSnapshot(
-                    business = cfg.business,
-                    nextInvoiceNo = cfg.nextInvoiceNo,
-                    defaultDesignId = cfg.defaultDesignId,
-                    defaultColorId = cfg.defaultColorId,
-                    upi = cfg.upi,
-                    customCategories = cfg.customCategories,
-                    billingCustomers = repository.getBillingCustomersOnce(),
-                    billingInvoices = repository.getBillingInvoicesOnce(),
-                    billingPayments = repository.getBillingPaymentsOnce(),
-                    hisabParties = repository.getHisabPartiesOnce(),
-                    hisabEntries = repository.getHisabEntriesOnce(),
-                )
-                val json = BackupManager.toJson(snapshot)
+                val json = buildSnapshotJson()
                 BackupManager.writeToUri(appContext, uri, json)
-                // Only recorded AFTER write succeeds (cancelling picker never triggers this!)
                 repository.recordBackupSuccess(System.currentTimeMillis())
             }
         }
-        result.onSuccess {
-            toast("Backup saved ✓")
+        result.onSuccess { toast("Backup file saved ✓") }
+            .onFailure { toast("Backup failed: ${it.localizedMessage ?: "error"}") }
+    }
+
+    fun shareBackupFileFallback(context: Context) = viewModelScope.launch {
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val json = buildSnapshotJson()
+                val name = "abaya-bill-backup-${HisabCalculator.todayIso()}.json"
+                BackupManager.createShareableBackupFile(context, json, name)
+            }
+        }
+        result.onSuccess { file ->
+            // Note: do NOT mark backup done here since share sheet cancellation cannot be verified
+            BackupManager.shareBackupFile(context, file)
         }.onFailure {
-            toast("Backup failed: ${it.localizedMessage ?: "error"}")
+            toast("Could not prepare backup file")
+        }
+    }
+
+    fun connectGoogleDrive(
+        activity: Activity,
+        onNeedsConsent: (IntentSender) -> Unit,
+    ) = viewModelScope.launch {
+        _driveBusy.value = true
+        when (val res = GoogleDriveBackupManager.connectGoogleDrive(activity)) {
+            is DriveAuthResult.Authorized -> {
+                repository.updateDriveAccount(res.email, true)
+                toast("Connected Google Drive (${res.email})")
+            }
+            is DriveAuthResult.NeedsConsent -> {
+                pendingDriveConsentEmail = res.email
+                onNeedsConsent(res.intentSender)
+            }
+            is DriveAuthResult.Cancelled -> {
+                // Cancelling sign-in never marks connected or backup done
+                toast("Google sign-in cancelled")
+            }
+            is DriveAuthResult.Error -> {
+                toast(res.message)
+            }
+        }
+        _driveBusy.value = false
+    }
+
+    fun handleDriveConsentResult(context: Context, resultCode: Int, data: Intent?) = viewModelScope.launch {
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            toast("Google Drive access cancelled")
+            return@launch
+        }
+        val token = GoogleDriveBackupManager.extractTokenFromConsentResult(context, data)
+        if (!token.isNullOrBlank()) {
+            repository.updateDriveAccount(pendingDriveConsentEmail, true)
+            toast("Google Drive connected ✓")
+        } else {
+            toast("Could not authorize Google Drive")
+        }
+    }
+
+    fun disconnectGoogleDrive() = viewModelScope.launch {
+        GoogleDriveBackupManager.clearSession()
+        repository.updateDriveAccount("", false)
+        toast("Disconnected Google Drive")
+    }
+
+    fun backupNowToDrive(context: Context) = viewModelScope.launch {
+        _driveBusy.value = true
+        val res = runCatching {
+            val json = withContext(Dispatchers.IO) { buildSnapshotJson() }
+            val stamp = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date())
+            val name = "abaya-bill-backup-$stamp.json"
+            GoogleDriveBackupManager.uploadBackup(context, name, json)
+            repository.recordBackupSuccess(System.currentTimeMillis())
+        }
+        _driveBusy.value = false
+        res.onSuccess { toast("Backed up to Google Drive ✓") }
+            .onFailure {
+                val msg = if (it.message == "NEEDS_RECONNECT") {
+                    "Session expired — please tap Connect Google Drive again"
+                } else {
+                    "Drive backup failed: ${it.localizedMessage ?: "check internet"}"
+                }
+                toast(msg)
+            }
+    }
+
+    fun fetchDriveBackups(context: Context) = viewModelScope.launch {
+        _driveBusy.value = true
+        val res = runCatching { GoogleDriveBackupManager.listBackups(context) }
+        _driveBusy.value = false
+        res.onSuccess { list ->
+            if (list.isEmpty()) {
+                toast("No backups found in 'Abaya Bill Backups' folder")
+            } else {
+                _driveBackups.value = list
+            }
+        }.onFailure {
+            toast("Could not list Drive backups: ${it.localizedMessage ?: "error"}")
+        }
+    }
+
+    fun dismissDriveBackupsPicker() {
+        _driveBackups.value = null
+    }
+
+    fun stageRestoreFromDriveFile(context: Context, file: DriveBackupFile) = viewModelScope.launch {
+        _driveBackups.value = null
+        _driveBusy.value = true
+        val res = runCatching {
+            val text = GoogleDriveBackupManager.downloadBackupJson(context, file.id)
+            BackupManager.parseJson(text)
+        }
+        _driveBusy.value = false
+        res.onSuccess { snap ->
+            _pendingRestoreSnapshot.value = snap
+        }.onFailure {
+            toast("Could not read Drive backup file")
         }
     }
 
@@ -515,24 +775,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 repository.atomicRestoreAll(
-                    billingCustomers = snapshot.billingCustomers,
-                    billingInvoices = snapshot.billingInvoices,
-                    billingPayments = snapshot.billingPayments,
-                    hisabParties = snapshot.hisabParties,
-                    hisabEntries = snapshot.hisabEntries,
+                    customers = snapshot.customers,
+                    customerEntries = snapshot.customerLedgerEntries,
+                    invoices = snapshot.invoices,
+                    workers = snapshot.workers,
+                    workEntries = snapshot.workerWorkEntries,
+                    workerPayments = snapshot.workerPayments,
+                    pieceRates = snapshot.pieceRates,
                 )
                 repository.updateBusiness(snapshot.business)
+                repository.updateAppearance(snapshot.themeMode, snapshot.accent)
+                repository.updateInvoiceDefaults(
+                    designId = snapshot.defaultDesignId,
+                    colorId = snapshot.defaultColorId,
+                    prefix = snapshot.invoicePrefix,
+                )
                 repository.setNextInvoiceNo(snapshot.nextInvoiceNo)
-                repository.updateDefaultTemplate(snapshot.defaultDesignId, snapshot.defaultColorId)
+                repository.setAlertDaysThreshold(snapshot.alertDaysThreshold)
                 repository.updateUpiProfile(snapshot.upi)
                 snapshot.customCategories.forEach { repository.addCustomCategory(it) }
+                snapshot.customWorkerRoles.forEach { repository.addCustomWorkerRole(it) }
             }
         }
         _pendingRestoreSnapshot.value = null
-        result.onSuccess {
-            toast("Data restored ✓")
-        }.onFailure {
-            toast("Restore failed — existing data kept safe")
-        }
+        result.onSuccess { toast("Data restored ✓") }
+            .onFailure { toast("Restore failed — existing data kept safe") }
     }
 }

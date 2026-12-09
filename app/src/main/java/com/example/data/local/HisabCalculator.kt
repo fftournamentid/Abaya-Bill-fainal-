@@ -20,61 +20,124 @@ data class InvoiceLineItem(
     val lineAmount: Double get() = HisabCalculator.round2(safeQty * safeRate)
 }
 
-data class BillingCustomerSummary(
-    val customer: BillingCustomerEntity,
-    val totalBilled: Double,
-    val totalPaid: Double,
-    val dueAmount: Double,
-    val invoiceCount: Int,
-)
+// ---- Unified Customer Ledger Models ----
 
-enum class HisabBalanceKind {
-    TO_RECEIVE, // Positive: owed to me (Green)
-    TO_PAY,     // Negative: I owe them (Red)
-    SETTLED,    // Zero
+sealed class CustomerTimelineEvent {
+    abstract val sortDateIso: String
+    abstract val sortMillis: Long
+    abstract val sortCreatedAt: Long
+    abstract val delta: Double // + increases receivable, - decreases receivable
+
+    data class InvoiceEvent(val invoice: BillingInvoiceEntity) : CustomerTimelineEvent() {
+        override val sortDateIso: String get() = invoice.dateIso
+        override val sortMillis: Long get() = HisabCalculator.isoToMillis(invoice.dateIso)
+        override val sortCreatedAt: Long get() = invoice.createdAt
+        override val delta: Double get() = HisabCalculator.round2(invoice.totalAmount)
+    }
+
+    data class LedgerEvent(val entry: CustomerLedgerEntryEntity) : CustomerTimelineEvent() {
+        override val sortDateIso: String get() = entry.dateIso
+        override val sortMillis: Long get() = entry.dateMillis
+        override val sortCreatedAt: Long get() = entry.createdAt
+        override val delta: Double
+            get() {
+                val safe = HisabCalculator.round2(entry.amount.coerceAtLeast(0.0))
+                return if (entry.entryType == CustomerEntryType.GAVE) safe else -safe
+            }
+    }
 }
 
-data class HisabPartySummary(
-    val party: HisabPartyEntity,
-    val netBalance: Double,     // +ve = To Receive, -ve = To Pay
+data class CustomerTimelineRow(
+    val event: CustomerTimelineEvent,
+    val runningBalance: Double,
+)
+
+data class CustomerSummary(
+    val customer: CustomerEntity,
+    val balance: Double,           // openingBalance + invoices + GAVE - GOT
+    val totalInvoiced: Double,
     val totalGave: Double,
     val totalGot: Double,
-    val entryCount: Int,
+    val eventCount: Int,
     val lastActivityMillis: Long,
     val lastNote: String,
-    val hasTodayEntry: Boolean,
+    val hasTodayActivity: Boolean,
 ) {
-    val kind: HisabBalanceKind
-        get() = when {
-            netBalance > 0.005 -> HisabBalanceKind.TO_RECEIVE
-            netBalance < -0.005 -> HisabBalanceKind.TO_PAY
-            else -> HisabBalanceKind.SETTLED
-        }
-
-    val displayAmount: Double get() = abs(netBalance)
+    val isPending: Boolean get() = balance > 0.005
+    val isAdvance: Boolean get() = balance < -0.005
+    val displayAmount: Double get() = abs(balance)
 }
 
-data class HisabLedgerRow(
-    val entry: HisabEntryEntity,
-    val signedDelta: Double,    // +amount for GAVE, -amount for GOT
-    val runningBalance: Double, // +ve = To Receive, -ve = To Pay
+data class CustomersTotals(
+    val totalReceivable: Double = 0.0,
+    val customerCount: Int = 0,
+    val todayCount: Int = 0,
+    val pendingCount: Int = 0,
 )
 
-data class HisabTotals(
-    val totalReceivable: Double = 0.0,
-    val totalPayable: Double = 0.0,
-    val partyCount: Int = 0,
-    val todayCount: Int = 0,
+// ---- Workers Piece-Work Models ----
+
+sealed class WorkerTimelineEvent {
+    abstract val sortDateIso: String
+    abstract val sortMillis: Long
+    abstract val sortCreatedAt: Long
+    abstract val delta: Double // + increases balance to pay, - decreases balance to pay
+
+    data class WorkEvent(val work: WorkerWorkEntryEntity) : WorkerTimelineEvent() {
+        override val sortDateIso: String get() = work.dateIso
+        override val sortMillis: Long get() = work.dateMillis
+        override val sortCreatedAt: Long get() = work.createdAt
+        override val delta: Double get() = HisabCalculator.round2(work.amount.coerceAtLeast(0.0))
+    }
+
+    data class PaymentEvent(val payment: WorkerPaymentEntity) : WorkerTimelineEvent() {
+        override val sortDateIso: String get() = payment.dateIso
+        override val sortMillis: Long get() = payment.dateMillis
+        override val sortCreatedAt: Long get() = payment.createdAt
+        override val delta: Double get() = -HisabCalculator.round2(payment.amount.coerceAtLeast(0.0))
+    }
+}
+
+data class WorkerTimelineRow(
+    val event: WorkerTimelineEvent,
+    val runningBalance: Double,
+)
+
+data class WorkerSummary(
+    val worker: WorkerEntity,
+    val totalEarned: Double,       // openingBalance + sum(work amounts)
+    val totalPaid: Double,         // sum(payments)
+    val balanceToPay: Double,      // totalEarned - totalPaid (negative => Advance)
+    val piecesThisMonth: Double,
+    val paidThisMonth: Double,
+    val lastActivityMillis: Long,
+    val hasTodayActivity: Boolean,
+) {
+    val isPending: Boolean get() = balanceToPay > 0.005
+    val isAdvance: Boolean get() = balanceToPay < -0.005
+    val displayAmount: Double get() = abs(balanceToPay)
+}
+
+data class WorkersTotals(
+    val totalToPay: Double = 0.0,
+    val paidThisMonth: Double = 0.0,
+    val workerCount: Int = 0,
     val pendingCount: Int = 0,
 )
 
 object HisabCalculator {
 
     private const val EPS = 0.005
+    private val LOCALE_EN_IN: Locale = Locale.Builder().setLanguage("en").setRegion("IN").build()
 
     fun round2(value: Double): Double = (value * 100.0).roundToLong() / 100.0
 
-    // ---- Billing Math (Abaya Bill) ----
+    fun normalizeZero(value: Double): Double {
+        val r = round2(value)
+        return if (abs(r) < EPS) 0.0 else r
+    }
+
+    // ---- Invoice Math ----
 
     fun calculateInvoiceTotal(items: List<InvoiceLineItem>): Double =
         round2(items.sumOf { it.lineAmount })
@@ -82,171 +145,236 @@ object HisabCalculator {
     fun calculateInvoiceQty(items: List<InvoiceLineItem>): Double =
         round2(items.sumOf { it.safeQty })
 
-    fun calculateBillingCustomerSummary(
-        customer: BillingCustomerEntity,
-        invoices: List<BillingInvoiceEntity>,
-        payments: List<BillingPaymentEntity>,
-    ): BillingCustomerSummary {
-        val billed = round2(invoices.filter { it.customerId == customer.id }.sumOf { it.totalAmount })
-        val paid = round2(payments.filter { it.customerId == customer.id }.sumOf { it.amount })
-        val due = round2(billed - paid).let { if (abs(it) < EPS) 0.0 else it }
-        return BillingCustomerSummary(
-            customer = customer,
-            totalBilled = billed,
-            totalPaid = paid,
-            dueAmount = due,
-            invoiceCount = invoices.count { it.customerId == customer.id },
-        )
-    }
-
-    fun calculateBillingTotalSales(invoices: List<BillingInvoiceEntity>): Double =
+    fun calculateTotalSales(invoices: List<BillingInvoiceEntity>): Double =
         round2(invoices.sumOf { it.totalAmount })
 
-    fun calculateBillingTotalDue(
-        customers: List<BillingCustomerEntity>,
-        invoices: List<BillingInvoiceEntity>,
-        payments: List<BillingPaymentEntity>,
-    ): Double {
-        val total = customers.sumOf { c ->
-            calculateBillingCustomerSummary(c, invoices, payments).dueAmount
-        }
-        return round2(total).let { if (abs(it) < EPS) 0.0 else it }
+    fun formatInvoiceNumber(prefix: String, number: Int): String {
+        val padded = number.toString().padStart(3, '0')
+        val cleanPrefix = prefix.trim()
+        return if (cleanPrefix.isEmpty()) padded else "$cleanPrefix$padded"
     }
 
-    // ---- My Hisab Math ----
+    fun extractNumericSuffix(invoiceNo: String): Int? {
+        val digits = invoiceNo.trim().takeLastWhile { it.isDigit() }
+        return digits.toIntOrNull()
+    }
+
+    // ---- Unified Customer Ledger Math ----
 
     /**
-     * Unified signed balance convention:
-     * +amount for GAVE (Customer owes me more; or I paid Supplier so I owe less)
-     * -amount for GOT (Customer paid me so they owe less; or Supplier gave goods so I owe more)
-     * Positive netBalance = Receivable (To Receive, Green)
-     * Negative netBalance = Payable (To Pay, Red)
+     * Balance = opening balance + invoices + "You Gave" - "You Got".
      */
-    fun hisabDelta(entryType: String, amount: Double): Double {
-        val safe = round2(amount.coerceAtLeast(0.0))
-        return if (entryType == HisabEntryType.GAVE) safe else -safe
-    }
-
-    fun calculateHisabPartySummary(
-        party: HisabPartyEntity,
-        entries: List<HisabEntryEntity>,
+    fun calculateCustomerSummary(
+        customer: CustomerEntity,
+        invoices: List<BillingInvoiceEntity>,
+        entries: List<CustomerLedgerEntryEntity>,
         todayIsoDate: String = todayIso(),
-    ): HisabPartySummary {
-        var net = 0.0
-        var gave = 0.0
-        var got = 0.0
-        var lastMillis = party.createdAt
-        var lastNote = ""
+    ): CustomerSummary {
+        val custInvoices = invoices.filter { it.customerId == customer.id }
+        val custEntries = entries.filter { it.customerId == customer.id }
+
+        val totalInv = round2(custInvoices.sumOf { it.totalAmount.coerceAtLeast(0.0) })
+        val totalGave = round2(custEntries.filter { it.entryType == CustomerEntryType.GAVE }.sumOf { it.amount.coerceAtLeast(0.0) })
+        val totalGot = round2(custEntries.filter { it.entryType == CustomerEntryType.GOT }.sumOf { it.amount.coerceAtLeast(0.0) })
+        val opening = round2(customer.openingBalance.coerceAtLeast(0.0))
+        val balance = normalizeZero(opening + totalInv + totalGave - totalGot)
+
+        val events = buildCustomerEventsSortedAsc(custInvoices, custEntries)
+        var lastMillis = customer.createdAt
+        var lastNote = customer.notes.ifBlank {
+            if (opening > EPS) "Opening balance ${formatInr(opening)}" else ""
+        }
         var hasToday = false
 
-        val sorted = entries.sortedWith(
-            compareBy<HisabEntryEntity> { it.dateMillis }.thenBy { it.createdAt }.thenBy { it.id }
-        )
-
-        for (e in sorted) {
-            val amt = round2(e.amount.coerceAtLeast(0.0))
-            if (e.entryType == HisabEntryType.GAVE) {
-                gave += amt
-                net += amt
-            } else {
-                got += amt
-                net -= amt
-            }
-            if (e.dateMillis >= lastMillis) {
-                lastMillis = e.dateMillis
-                lastNote = e.note.ifBlank {
-                    if (e.isOpening) "Opening balance"
-                    else if (e.entryType == HisabEntryType.GAVE) "You gave ${formatInr(amt)}"
-                    else "You got ${formatInr(amt)}"
+        for (ev in events) {
+            if (ev.sortMillis >= lastMillis) {
+                lastMillis = ev.sortMillis
+                lastNote = when (ev) {
+                    is CustomerTimelineEvent.InvoiceEvent ->
+                        "Invoice #${ev.invoice.invoiceNo} • ${formatInr(ev.invoice.totalAmount)}"
+                    is CustomerTimelineEvent.LedgerEvent ->
+                        ev.entry.note.ifBlank {
+                            if (ev.entry.entryType == CustomerEntryType.GAVE) {
+                                "You gave ${formatInr(ev.entry.amount)}"
+                            } else {
+                                "Payment received ${formatInr(ev.entry.amount)}"
+                            }
+                        }
                 }
             }
-            if (e.dateIso == todayIsoDate) hasToday = true
+            if (ev.sortDateIso == todayIsoDate) hasToday = true
         }
 
-        val normalized = round2(net).let { if (abs(it) < EPS) 0.0 else it }
-        return HisabPartySummary(
-            party = party,
-            netBalance = normalized,
-            totalGave = round2(gave),
-            totalGot = round2(got),
-            entryCount = entries.size,
+        return CustomerSummary(
+            customer = customer,
+            balance = balance,
+            totalInvoiced = totalInv,
+            totalGave = totalGave,
+            totalGot = totalGot,
+            eventCount = events.size,
             lastActivityMillis = lastMillis,
             lastNote = lastNote,
-            hasTodayEntry = hasToday,
+            hasTodayActivity = hasToday,
         )
     }
 
-    fun calculateHisabRunningLedger(entries: List<HisabEntryEntity>): List<HisabLedgerRow> {
-        val sorted = entries.sortedWith(
-            compareBy<HisabEntryEntity> { it.dateMillis }.thenBy { it.createdAt }.thenBy { it.id }
+    fun calculateCustomerTimeline(
+        customer: CustomerEntity,
+        invoices: List<BillingInvoiceEntity>,
+        entries: List<CustomerLedgerEntryEntity>,
+    ): List<CustomerTimelineRow> {
+        val events = buildCustomerEventsSortedAsc(
+            invoices.filter { it.customerId == customer.id },
+            entries.filter { it.customerId == customer.id },
         )
-        var running = 0.0
-        return sorted.map { entry ->
-            val delta = hisabDelta(entry.entryType, entry.amount)
-            running = round2(running + delta).let { if (abs(it) < EPS) 0.0 else it }
-            HisabLedgerRow(
-                entry = entry,
-                signedDelta = delta,
-                runningBalance = running,
-            )
+        var running = round2(customer.openingBalance.coerceAtLeast(0.0))
+        return events.map { ev ->
+            running = normalizeZero(running + ev.delta)
+            CustomerTimelineRow(event = ev, runningBalance = running)
         }
     }
 
-    fun calculateHisabTotals(
-        summaries: List<HisabPartySummary>,
-    ): HisabTotals {
-        var receivable = 0.0
-        var payable = 0.0
+    private fun buildCustomerEventsSortedAsc(
+        invoices: List<BillingInvoiceEntity>,
+        entries: List<CustomerLedgerEntryEntity>,
+    ): List<CustomerTimelineEvent> {
+        val list = ArrayList<CustomerTimelineEvent>(invoices.size + entries.size)
+        invoices.forEach { list.add(CustomerTimelineEvent.InvoiceEvent(it)) }
+        entries.forEach { list.add(CustomerTimelineEvent.LedgerEvent(it)) }
+        return list.sortedWith(
+            compareBy<CustomerTimelineEvent> { it.sortDateIso }.thenBy { it.sortCreatedAt }
+        )
+    }
+
+    fun calculateCustomersTotals(summaries: List<CustomerSummary>): CustomersTotals {
+        var totalRec = 0.0
         var today = 0
         var pending = 0
         for (s in summaries) {
-            if (s.hasTodayEntry) today++
-            when (s.kind) {
-                HisabBalanceKind.TO_RECEIVE -> {
-                    receivable += s.netBalance
-                    pending++
-                }
-                HisabBalanceKind.TO_PAY -> {
-                    payable += abs(s.netBalance)
-                    pending++
-                }
-                HisabBalanceKind.SETTLED -> Unit
+            if (s.hasTodayActivity) today++
+            if (s.balance > EPS) {
+                totalRec += s.balance
+                pending++
             }
         }
-        return HisabTotals(
-            totalReceivable = round2(receivable),
-            totalPayable = round2(payable),
-            partyCount = summaries.size,
+        return CustomersTotals(
+            totalReceivable = round2(totalRec),
+            customerCount = summaries.size,
             todayCount = today,
             pendingCount = pending,
         )
     }
 
-    fun isAlertOverdue(summary: HisabPartySummary, thresholdDays: Int, nowMillis: Long = System.currentTimeMillis()): Boolean {
-        if (summary.kind == HisabBalanceKind.SETTLED) return false
+    fun isCustomerAlertOverdue(
+        summary: CustomerSummary,
+        thresholdDays: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (!summary.isPending) return false
         val cutoff = nowMillis - thresholdDays.coerceAtLeast(1) * 24L * 60L * 60L * 1000L
         return summary.lastActivityMillis <= cutoff
+    }
+
+    // ---- Workers Piece-Work Math ----
+
+    /**
+     * Balance to pay = opening balance + all work amounts - all payments.
+     * Negative balance means Advance Rs X paid to the worker.
+     */
+    fun calculateWorkerSummary(
+        worker: WorkerEntity,
+        workEntries: List<WorkerWorkEntryEntity>,
+        payments: List<WorkerPaymentEntity>,
+        todayIsoDate: String = todayIso(),
+    ): WorkerSummary {
+        val wWork = workEntries.filter { it.workerId == worker.id }
+        val wPay = payments.filter { it.workerId == worker.id }
+        val monthPrefix = todayIsoDate.take(7) // YYYY-MM
+
+        val opening = round2(worker.openingBalance)
+        val workSum = round2(wWork.sumOf { it.amount.coerceAtLeast(0.0) })
+        val totalEarned = round2(opening + workSum)
+        val totalPaid = round2(wPay.sumOf { it.amount.coerceAtLeast(0.0) })
+        val balance = normalizeZero(totalEarned - totalPaid)
+
+        val piecesMonth = round2(wWork.filter { it.dateIso.startsWith(monthPrefix) }.sumOf { it.pieces.coerceAtLeast(0.0) })
+        val paidMonth = round2(wPay.filter { it.dateIso.startsWith(monthPrefix) }.sumOf { it.amount.coerceAtLeast(0.0) })
+
+        var lastMillis = worker.createdAt
+        var hasToday = false
+        for (w in wWork) {
+            if (w.dateMillis > lastMillis) lastMillis = w.dateMillis
+            if (w.dateIso == todayIsoDate) hasToday = true
+        }
+        for (p in wPay) {
+            if (p.dateMillis > lastMillis) lastMillis = p.dateMillis
+            if (p.dateIso == todayIsoDate) hasToday = true
+        }
+
+        return WorkerSummary(
+            worker = worker,
+            totalEarned = totalEarned,
+            totalPaid = totalPaid,
+            balanceToPay = balance,
+            piecesThisMonth = piecesMonth,
+            paidThisMonth = paidMonth,
+            lastActivityMillis = lastMillis,
+            hasTodayActivity = hasToday,
+        )
+    }
+
+    fun calculateWorkerTimeline(
+        worker: WorkerEntity,
+        workEntries: List<WorkerWorkEntryEntity>,
+        payments: List<WorkerPaymentEntity>,
+    ): List<WorkerTimelineRow> {
+        val list = ArrayList<WorkerTimelineEvent>(workEntries.size + payments.size)
+        workEntries.filter { it.workerId == worker.id }.forEach { list.add(WorkerTimelineEvent.WorkEvent(it)) }
+        payments.filter { it.workerId == worker.id }.forEach { list.add(WorkerTimelineEvent.PaymentEvent(it)) }
+        val sorted = list.sortedWith(
+            compareBy<WorkerTimelineEvent> { it.sortDateIso }.thenBy { it.sortCreatedAt }
+        )
+        var running = round2(worker.openingBalance)
+        return sorted.map { ev ->
+            running = normalizeZero(running + ev.delta)
+            WorkerTimelineRow(event = ev, runningBalance = running)
+        }
+    }
+
+    fun calculateWorkersTotals(summaries: List<WorkerSummary>): WorkersTotals {
+        var totalToPay = 0.0
+        var paidMonth = 0.0
+        var pending = 0
+        for (s in summaries) {
+            paidMonth += s.paidThisMonth
+            if (s.balanceToPay > EPS) {
+                totalToPay += s.balanceToPay
+                pending++
+            }
+        }
+        return WorkersTotals(
+            totalToPay = round2(totalToPay),
+            paidThisMonth = round2(paidMonth),
+            workerCount = summaries.size,
+            pendingCount = pending,
+        )
     }
 
     // ---- Formatting & Serialization ----
 
     fun formatNumberIn(amount: Double): String {
-        val nf = NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
+        val nf = NumberFormat.getNumberInstance(LOCALE_EN_IN).apply {
             minimumFractionDigits = 0
             maximumFractionDigits = 2
         }
-        val safe = if (abs(amount) < EPS) 0.0 else round2(amount)
+        val safe = normalizeZero(amount)
         return nf.format(abs(safe))
     }
 
     fun formatInr(amount: Double): String = "₹${formatNumberIn(amount)}"
 
     fun formatSignedInr(amount: Double): String {
-        val sign = when {
-            amount > EPS -> ""
-            amount < -EPS -> "−"
-            else -> ""
-        }
+        val sign = if (amount < -EPS) "−" else ""
         return "$sign${formatInr(amount)}"
     }
 
@@ -254,8 +382,6 @@ object HisabCalculator {
         val safe = round2(qty.coerceAtLeast(0.0))
         return if (safe % 1.0 == 0.0) safe.toLong().toString() else safe.toString()
     }
-
-    fun padInvoiceNo(number: Int): String = number.toString().padStart(3, '0')
 
     fun todayIso(): String {
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -275,6 +401,14 @@ object HisabCalculator {
             val date = parser.parse(iso) ?: return iso
             SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(date)
         }.getOrDefault(iso)
+    }
+
+    fun formatMonthLabel(yearMonth: String): String {
+        return runCatching {
+            val parser = SimpleDateFormat("yyyy-MM", Locale.US)
+            val date = parser.parse(yearMonth) ?: return yearMonth
+            SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(date)
+        }.getOrDefault(yearMonth)
     }
 
     fun formatMillisDate(millis: Long): String {

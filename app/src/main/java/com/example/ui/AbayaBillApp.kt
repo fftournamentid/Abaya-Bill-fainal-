@@ -1,18 +1,23 @@
 package com.example.ui
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,13 +29,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -46,297 +53,278 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
 import com.example.ui.components.ConfirmDialog
-import com.example.ui.components.PdfProgressBanner
-import com.example.ui.screens.BillingCustomerDialog
+import com.example.ui.screens.AddEditCustomerDialog
+import com.example.ui.screens.AddEditWorkerDialog
 import com.example.ui.screens.CustomersScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InvoiceFormScreen
 import com.example.ui.screens.InvoicePreviewScreen
 import com.example.ui.screens.ProfileSettingsScreen
-import com.example.ui.screens.hisab.MyHisabScreen
+import com.example.ui.screens.WorkersScreen
 import com.example.ui.theme.AbayaBillTheme
 import com.example.ui.theme.LocalAppColors
-import kotlinx.coroutines.flow.collectLatest
+import com.example.ui.theme.LocalReducedMotion
 
-private enum class MainTab { HOME, CUSTOMERS, MY_HISAB }
+private enum class MainTab { HOME, CUSTOMERS, WORKERS, SETTINGS }
+
+private sealed class AppOverlay {
+    data object None : AppOverlay()
+    data class InvoiceForm(val editingInvoiceId: Long? = null, val preselectedCustomerId: Long? = null) : AppOverlay()
+    data class InvoicePreview(val invoiceId: Long) : AppOverlay()
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AbayaBillApp(viewModel: MainViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val invoices by viewModel.billingInvoices.collectAsStateWithLifecycle()
+    val invoices by viewModel.invoices.collectAsStateWithLifecycle()
     val pendingRestore by viewModel.pendingRestoreSnapshot.collectAsStateWithLifecycle()
-    val pdfState by viewModel.pdfExportState.collectAsStateWithLifecycle()
+
+    var currentTab by remember { mutableStateOf(MainTab.HOME) }
+    var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
+    var activeOverlay by remember { mutableStateOf<AppOverlay>(AppOverlay.None) }
+    var showCreateSheet by remember { mutableStateOf(false) }
+    var showAddCustomerDialog by remember { mutableStateOf(false) }
+    var showAddWorkerDialog by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
-        viewModel.messages.collectLatest { msg ->
+        viewModel.messages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
     }
 
-    // Navigation state saved safely across configuration changes
-    var activeTabName by rememberSaveable { mutableStateOf(MainTab.HOME.name) }
-    val activeTab = remember(activeTabName) { MainTab.valueOf(activeTabName) }
-
-    var selectedBillingCustomerId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var showSettings by rememberSaveable { mutableStateOf(false) }
-
-    var showInvoiceForm by rememberSaveable { mutableStateOf(false) }
-    var editingInvoiceId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var preselectedCustomerId by rememberSaveable { mutableStateOf<Long?>(null) }
-
-    var previewInvoiceId by rememberSaveable { mutableStateOf<Long?>(null) }
-
-    var showCreateSheet by rememberSaveable { mutableStateOf(false) }
-    var showNewBillingCustomerDialog by rememberSaveable { mutableStateOf(false) }
-
-    val editingInvoice = remember(invoices, editingInvoiceId) {
-        editingInvoiceId?.let { id -> invoices.find { it.id == id } }
-    }
-
     AbayaBillTheme(
         themeMode = settings.themeMode,
-        preset = settings.themePreset,
+        accent = settings.accent,
     ) {
         val c = LocalAppColors.current
+        val reducedMotion = LocalReducedMotion.current
+        val showBottomBar = activeOverlay is AppOverlay.None
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(c.background)
-        ) {
-            Scaffold(
-                containerColor = c.background,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                bottomBar = {
-                    val hideBottomBar = showSettings || showInvoiceForm || previewInvoiceId != null
-                    if (!hideBottomBar) {
-                        AbayaBottomNavigationBar(
-                            activeTab = activeTab,
-                            onSelectTab = { tab ->
-                                activeTabName = tab.name
-                                if (tab != MainTab.CUSTOMERS) selectedBillingCustomerId = null
-                            },
-                            onTapCreate = { showCreateSheet = true },
-                        )
-                    }
-                },
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .statusBarsPadding()
-                ) {
-                    when {
-                        showSettings -> {
-                            ProfileSettingsScreen(
-                                viewModel = viewModel,
-                                onBack = { showSettings = false },
-                            )
+        Scaffold(
+            containerColor = c.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                if (showBottomBar) {
+                    FiveTabBottomBar(
+                        currentTab = currentTab,
+                        onSelectTab = { tab ->
+                            currentTab = tab
+                            if (tab != MainTab.CUSTOMERS) selectedCustomerId = null
+                        },
+                        onCenterCreate = { showCreateSheet = true },
+                    )
+                }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(c.background)
+                    .padding(innerPadding)
+                    .statusBarsPadding()
+            ) {
+                AnimatedContent(
+                    targetState = activeOverlay,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else if (targetState !is AppOverlay.None) {
+                            (slideInVertically(tween(220)) { it / 8 } + fadeIn(tween(180))) togetherWith fadeOut(tween(120))
+                        } else {
+                            fadeIn(tween(180)) togetherWith (slideOutVertically(tween(200)) { it / 8 } + fadeOut(tween(160)))
                         }
-
-                        showInvoiceForm -> {
-                            InvoiceFormScreen(
-                                viewModel = viewModel,
-                                editingInvoice = editingInvoice,
-                                preselectedCustomerId = preselectedCustomerId,
-                                onBack = {
-                                    showInvoiceForm = false
-                                    editingInvoiceId = null
-                                    preselectedCustomerId = null
-                                },
-                                onSaved = { savedId ->
-                                    showInvoiceForm = false
-                                    editingInvoiceId = null
-                                    preselectedCustomerId = null
-                                    previewInvoiceId = savedId
-                                },
-                            )
-                        }
-
-                        else -> {
-                            when (activeTab) {
-                                MainTab.HOME -> {
-                                    HomeScreen(
-                                        viewModel = viewModel,
-                                        onOpenSettings = { showSettings = true },
-                                        onOpenInvoice = { id -> previewInvoiceId = id },
-                                        onCreateInvoice = {
-                                            editingInvoiceId = null
-                                            preselectedCustomerId = null
-                                            showInvoiceForm = true
-                                        },
-                                    )
-                                }
-
-                                MainTab.CUSTOMERS -> {
-                                    CustomersScreen(
-                                        viewModel = viewModel,
-                                        selectedCustomerId = selectedBillingCustomerId,
-                                        onSelectCustomer = { selectedBillingCustomerId = it },
-                                        onCreateInvoiceForCustomer = { custId ->
-                                            editingInvoiceId = null
-                                            preselectedCustomerId = custId
-                                            showInvoiceForm = true
-                                        },
-                                        onOpenInvoice = { id -> previewInvoiceId = id },
-                                        onCreateCustomer = { showNewBillingCustomerDialog = true },
-                                    )
-                                }
-
-                                MainTab.MY_HISAB -> {
-                                    MyHisabScreen(viewModel = viewModel)
-                                }
+                    },
+                    label = "overlay_transition",
+                ) { overlay ->
+                    when (overlay) {
+                        is AppOverlay.None -> {
+                            when (currentTab) {
+                                MainTab.HOME -> HomeScreen(
+                                    viewModel = viewModel,
+                                    onOpenSettingsTab = { currentTab = MainTab.SETTINGS },
+                                    onOpenInvoice = { id -> activeOverlay = AppOverlay.InvoicePreview(id) },
+                                    onCreateInvoice = { activeOverlay = AppOverlay.InvoiceForm() },
+                                )
+                                MainTab.CUSTOMERS -> CustomersScreen(
+                                    viewModel = viewModel,
+                                    selectedCustomerId = selectedCustomerId,
+                                    onSelectCustomer = { selectedCustomerId = it },
+                                    onCreateInvoiceForCustomer = { cid ->
+                                        activeOverlay = AppOverlay.InvoiceForm(preselectedCustomerId = cid)
+                                    },
+                                    onOpenInvoice = { id -> activeOverlay = AppOverlay.InvoicePreview(id) },
+                                )
+                                MainTab.WORKERS -> WorkersScreen(
+                                    viewModel = viewModel,
+                                    onAddWorker = { showAddWorkerDialog = true },
+                                )
+                                MainTab.SETTINGS -> ProfileSettingsScreen(
+                                    viewModel = viewModel,
+                                )
                             }
                         }
-                    }
-                }
-            }
 
-            // Smooth slide-up / slide-down Invoice Preview Overlay
-            AnimatedVisibility(
-                visible = previewInvoiceId != null && !showInvoiceForm && !showSettings,
-                enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
-            ) {
-                previewInvoiceId?.let { invId ->
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(c.background)
-                            .statusBarsPadding()
-                            .navigationBarsPadding(),
-                        color = c.background,
-                    ) {
-                        InvoicePreviewScreen(
-                            invoiceId = invId,
-                            viewModel = viewModel,
-                            onClose = { previewInvoiceId = null },
-                            onEdit = { idToEdit ->
-                                previewInvoiceId = null
-                                editingInvoiceId = idToEdit
-                                preselectedCustomerId = null
-                                showInvoiceForm = true
-                            },
-                        )
-                    }
-                }
-            }
+                        is AppOverlay.InvoiceForm -> {
+                            val editing = overlay.editingInvoiceId?.let { id -> invoices.find { it.id == id } }
+                            InvoiceFormScreen(
+                                viewModel = viewModel,
+                                editingInvoice = editing,
+                                preselectedCustomerId = overlay.preselectedCustomerId,
+                                onBack = { activeOverlay = AppOverlay.None },
+                                onSaved = { savedId -> activeOverlay = AppOverlay.InvoicePreview(savedId) },
+                            )
+                        }
 
-            // Global PDF export spinner when exporting My Hisab statements
-            if (previewInvoiceId == null && pdfState != PdfExportUiState.IDLE) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(16.dp)
-                ) {
-                    PdfProgressBanner(pdfState)
+                        is AppOverlay.InvoicePreview -> {
+                            InvoicePreviewScreen(
+                                invoiceId = overlay.invoiceId,
+                                viewModel = viewModel,
+                                onClose = { activeOverlay = AppOverlay.None },
+                                onEdit = { id -> activeOverlay = AppOverlay.InvoiceForm(editingInvoiceId = id) },
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Big "+" Create Bottom Sheet: Create Customer / Create Invoice
+        // Center (+) Create Bottom Sheet: Create Customer | Create Invoice | Add Worker
         if (showCreateSheet) {
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
                 onDismissRequest = { showCreateSheet = false },
                 sheetState = sheetState,
                 containerColor = c.surface,
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = 20.dp)
                         .padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "What would you like to create?",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = "Create New",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = c.onSurface,
                     )
                     Spacer(Modifier.height(2.dp))
-                    CreateSheetActionRow(
+                    CreateSheetActionCard(
                         icon = Icons.Rounded.PersonAdd,
                         title = "Create Customer",
-                        subtitle = "Save wholesale customer contact & track due balance",
-                        accentColor = c.primary,
-                        testTag = "create_sheet_customer",
+                        subtitle = "Add a buyer to your billing & credit ledger",
+                        testTag = "sheet_create_customer",
                         onClick = {
                             showCreateSheet = false
-                            showNewBillingCustomerDialog = true
+                            showAddCustomerDialog = true
                         },
                     )
-                    CreateSheetActionRow(
-                        icon = Icons.Rounded.ReceiptLong,
+                    CreateSheetActionCard(
+                        icon = Icons.AutoMirrored.Rounded.ReceiptLong,
                         title = "Create Invoice",
-                        subtitle = "Generate A4 PDF wholesale bill in 6 designs",
-                        accentColor = c.accent,
-                        testTag = "create_sheet_invoice",
+                        subtitle = "Make a new A4 wholesale bill & PDF",
+                        testTag = "sheet_create_invoice",
                         onClick = {
                             showCreateSheet = false
-                            editingInvoiceId = null
-                            preselectedCustomerId = null
-                            showInvoiceForm = true
+                            activeOverlay = AppOverlay.InvoiceForm()
+                        },
+                    )
+                    CreateSheetActionCard(
+                        icon = Icons.Rounded.Badge,
+                        title = "Add Worker",
+                        subtitle = "Add a tailor, cutter, or finisher to piece-work ledger",
+                        testTag = "sheet_add_worker",
+                        onClick = {
+                            showCreateSheet = false
+                            showAddWorkerDialog = true
                         },
                     )
                     TextButton(
                         onClick = { showCreateSheet = false },
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
                     ) {
-                        Text("Cancel")
+                        Text("Cancel", color = c.mutedText, style = MaterialTheme.typography.titleSmall)
                     }
                 }
             }
         }
 
-        // New Billing Customer Dialog
-        if (showNewBillingCustomerDialog) {
-            BillingCustomerDialog(
+        // Global Add Customer Dialog (launched from center + sheet)
+        if (showAddCustomerDialog) {
+            AddEditCustomerDialog(
                 initial = null,
-                onDismiss = { showNewBillingCustomerDialog = false },
-                onSave = { name, phone, addr ->
-                    viewModel.saveBillingCustomer(
-                        id = 0L,
+                customCategories = settings.customCategories,
+                onAddCustomCategory = viewModel::addCustomCategory,
+                onSave = { name, mobile, cat, opening, addr, notes ->
+                    viewModel.saveCustomer(
                         name = name,
-                        phone = phone,
+                        mobile = mobile,
+                        category = cat,
+                        openingBalance = opening,
                         address = addr,
+                        notes = notes,
                         onSaved = { newId ->
-                            showNewBillingCustomerDialog = false
-                            activeTabName = MainTab.CUSTOMERS.name
-                            selectedBillingCustomerId = newId
+                            currentTab = MainTab.CUSTOMERS
+                            selectedCustomerId = newId
                         },
                     )
+                    showAddCustomerDialog = false
                 },
+                onDismiss = { showAddCustomerDialog = false },
             )
         }
 
-        // Confirmed Atomic Restore Dialog (never silently overwrites data!)
+        // Global Add Worker Dialog (launched from center + sheet or Workers FAB)
+        if (showAddWorkerDialog) {
+            AddEditWorkerDialog(
+                initial = null,
+                availableRoles = settings.customWorkerRoles,
+                onAddCustomRole = viewModel::addCustomWorkerRole,
+                onSave = { name, phone, role, opening, notes ->
+                    viewModel.saveWorker(
+                        name = name,
+                        phone = phone,
+                        role = role,
+                        openingBalance = opening,
+                        notes = notes,
+                        onSaved = {
+                            currentTab = MainTab.WORKERS
+                        },
+                    )
+                    showAddWorkerDialog = false
+                },
+                onDismiss = { showAddWorkerDialog = false },
+            )
+        }
+
+        // Confirmed Atomic Restore Dialog
         pendingRestore?.let { snap ->
             ConfirmDialog(
                 title = "Restore Backup?",
-                message = "This will replace your current local data with:\n" +
-                    "• ${snap.billingCustomers.size} billing customers\n" +
-                    "• ${snap.billingInvoices.size} invoices & ${snap.billingPayments.size} payments\n" +
-                    "• ${snap.hisabParties.size} My Hisab parties & ${snap.hisabEntries.size} entries\n\n" +
-                    "Continue?",
+                message = "This will replace your current data with:\n" +
+                    "• ${snap.customers.size} customers & ${snap.customerLedgerEntries.size} ledger entries\n" +
+                    "• ${snap.invoices.size} invoices\n" +
+                    "• ${snap.workers.size} workers, ${snap.workerWorkEntries.size} work entries & ${snap.workerPayments.size} payments\n" +
+                    "• Business details, theme, and invoice defaults",
                 confirmText = "Restore Now",
-                isDanger = true,
+                isDanger = false,
                 onConfirm = { viewModel.confirmPendingRestore() },
                 onDismiss = { viewModel.cancelPendingRestore() },
             )
@@ -344,86 +332,99 @@ fun AbayaBillApp(viewModel: MainViewModel) {
     }
 }
 
+/**
+ * Exact 5-tab flat bottom navigation bar with the (+) Create button centered:
+ * Home | Customers | (+ Create) | Workers | Settings
+ */
 @Composable
-private fun AbayaBottomNavigationBar(
-    activeTab: MainTab,
+private fun FiveTabBottomBar(
+    currentTab: MainTab,
     onSelectTab: (MainTab) -> Unit,
-    onTapCreate: () -> Unit,
+    onCenterCreate: () -> Unit,
 ) {
     val c = LocalAppColors.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = c.surface,
-        border = BorderStroke(1.dp, c.outline),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceAround,
-        ) {
-            NavTabItem(
-                icon = Icons.Rounded.Home,
-                label = stringResource(R.string.nav_home),
-                selected = activeTab == MainTab.HOME,
-                testTag = "nav_home",
-                onClick = { onSelectTab(MainTab.HOME) },
-                modifier = Modifier.weight(1f),
-            )
-            NavTabItem(
-                icon = Icons.Rounded.People,
-                label = stringResource(R.string.nav_customers),
-                selected = activeTab == MainTab.CUSTOMERS,
-                testTag = "nav_customers",
-                onClick = { onSelectTab(MainTab.CUSTOMERS) },
-                modifier = Modifier.weight(1f),
-            )
-
-            // Prominent centered orange "+" Create button
-            Box(
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            HorizontalDivider(color = c.outline, thickness = 1.dp)
+            Row(
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
+                    .height(66.dp)
                     .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    onClick = onTapCreate,
-                    shape = CircleShape,
-                    color = c.accent,
+                BottomNavItem(
+                    label = "Home",
+                    icon = Icons.Rounded.Home,
+                    selected = currentTab == MainTab.HOME,
+                    testTag = "nav_home",
+                    onClick = { onSelectTab(MainTab.HOME) },
+                    modifier = Modifier.weight(1f),
+                )
+                BottomNavItem(
+                    label = "Customers",
+                    icon = Icons.Rounded.People,
+                    selected = currentTab == MainTab.CUSTOMERS,
+                    testTag = "nav_customers",
+                    onClick = { onSelectTab(MainTab.CUSTOMERS) },
+                    modifier = Modifier.weight(1f),
+                )
+
+                // Exact center (+) Create button
+                Box(
                     modifier = Modifier
-                        .size(54.dp)
-                        .testTag("nav_create_fab"),
+                        .weight(1f)
+                        .height(64.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = stringResource(R.string.nav_create),
-                            tint = c.onAccent,
-                            modifier = Modifier.size(30.dp),
-                        )
+                    Surface(
+                        onClick = onCenterCreate,
+                        shape = CircleShape,
+                        color = c.primary,
+                        contentColor = c.onPrimary,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("nav_center_create"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Create",
+                                tint = c.onPrimary,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
                     }
                 }
-            }
 
-            // My Hisab directly beside Create
-            NavTabItem(
-                icon = Icons.Rounded.AccountBalanceWallet,
-                label = stringResource(R.string.nav_my_hisab),
-                selected = activeTab == MainTab.MY_HISAB,
-                testTag = "nav_my_hisab",
-                onClick = { onSelectTab(MainTab.MY_HISAB) },
-                modifier = Modifier.weight(1f),
-            )
+                BottomNavItem(
+                    label = "Workers",
+                    icon = Icons.Rounded.Badge,
+                    selected = currentTab == MainTab.WORKERS,
+                    testTag = "nav_workers",
+                    onClick = { onSelectTab(MainTab.WORKERS) },
+                    modifier = Modifier.weight(1f),
+                )
+                BottomNavItem(
+                    label = "Settings",
+                    icon = Icons.Rounded.Settings,
+                    selected = currentTab == MainTab.SETTINGS,
+                    testTag = "nav_settings",
+                    onClick = { onSelectTab(MainTab.SETTINGS) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun NavTabItem(
-    icon: ImageVector,
+private fun BottomNavItem(
     label: String,
+    icon: ImageVector,
     selected: Boolean,
     testTag: String,
     onClick: () -> Unit,
@@ -431,11 +432,15 @@ private fun NavTabItem(
 ) {
     val c = LocalAppColors.current
     val tint = if (selected) c.primary else c.mutedText
+    val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp)
+            .height(64.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -446,7 +451,7 @@ private fun NavTabItem(
             tint = tint,
             modifier = Modifier.size(24.dp),
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
@@ -454,16 +459,16 @@ private fun NavTabItem(
             ),
             color = tint,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
-private fun CreateSheetActionRow(
+private fun CreateSheetActionCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    accentColor: androidx.compose.ui.graphics.Color,
     testTag: String,
     onClick: () -> Unit,
 ) {
@@ -480,22 +485,30 @@ private fun CreateSheetActionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accentColor.copy(alpha = 0.14f)),
+                    .clip(CircleShape)
+                    .background(c.primary.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(24.dp))
+                Icon(icon, contentDescription = null, tint = c.primary, modifier = Modifier.size(22.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = c.onSurface)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.mutedText)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = c.onBackground,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.mutedText,
+                )
             }
         }
     }

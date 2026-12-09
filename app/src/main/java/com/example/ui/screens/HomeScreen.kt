@@ -6,9 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,9 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ReceiptLong
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,7 +29,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,29 +40,30 @@ import com.example.data.local.BillingInvoiceEntity
 import com.example.data.local.HisabCalculator
 import com.example.ui.MainViewModel
 import com.example.ui.components.AbayaLogo
+import com.example.ui.components.AppPrimaryButton
 import com.example.ui.components.EmptyPanel
 import com.example.ui.components.LeftAccentRowCard
 import com.example.ui.components.SectionHeading
 import com.example.ui.theme.LocalAppColors
+import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MonoFontFamily
 
 @Composable
 fun HomeScreen(
     viewModel: MainViewModel,
-    onOpenSettings: () -> Unit,
+    onOpenSettingsTab: () -> Unit,
     onOpenInvoice: (Long) -> Unit,
     onCreateInvoice: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val customers by viewModel.billingCustomers.collectAsStateWithLifecycle()
-    val invoices by viewModel.billingInvoices.collectAsStateWithLifecycle()
-    val payments by viewModel.billingPayments.collectAsStateWithLifecycle()
+    val invoices by viewModel.invoices.collectAsStateWithLifecycle()
+    val customersTotals by viewModel.customersTotals.collectAsStateWithLifecycle()
+    val workersTotals by viewModel.workersTotals.collectAsStateWithLifecycle()
+    val reducedMotion = LocalReducedMotion.current
 
-    val totalSales = remember(invoices) { HisabCalculator.calculateBillingTotalSales(invoices) }
-    val totalDue = remember(customers, invoices, payments) {
-        HisabCalculator.calculateBillingTotalDue(customers, invoices, payments)
-    }
+    val totalSales = remember(invoices) { HisabCalculator.calculateTotalSales(invoices) }
 
     val backupOverdue = remember(settings.lastBackupMillis) {
         val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
@@ -74,115 +72,128 @@ fun HomeScreen(
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
-        onResult = { uri -> uri?.let { viewModel.exportBackupToUri(it) } }
+        onResult = { uri -> uri?.let { viewModel.exportBackupToUri(it) } },
     )
 
     val c = LocalAppColors.current
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Business Banner with App Logo at Top Right (opens Profile & Settings)
+        // Business Banner with exact logo (tapping opens Settings tab; no gear icon or top strip)
         item {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = c.primary,
+                onClick = onOpenSettingsTab,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_business_banner"),
+                shape = RoundedCornerShape(16.dp),
+                color = c.surface,
+                border = BorderStroke(1.dp, c.outline),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                        .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    AbayaLogo(size = 50.dp)
+                    Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Welcome",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.onPrimary.copy(alpha = 0.85f),
+                            text = settings.business.name.ifBlank { "Abaya Bill" },
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = c.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.height(2.dp))
+                        val subtitle = listOf(settings.business.address, settings.business.phone)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" • ")
+                            .ifBlank { "Tap to edit business details & backup" }
                         Text(
-                            text = settings.business.name.ifBlank { "My Business" },
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = c.onPrimary,
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.mutedText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
-                    AbayaLogo(
-                        size = 46.dp,
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("home_profile_logo_button"),
-                    )
                 }
             }
         }
 
-        // Weekly Backup Reminder Banner
+        // Weekly Backup Reminder Banner (when no backup in 7 days)
         if (backupOverdue) {
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     color = c.surface,
-                    border = BorderStroke(1.5.dp, c.warning),
+                    border = BorderStroke(1.dp, c.primary),
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
                             text = if (settings.lastBackupMillis == 0L) {
-                                "You have not backed up yet. Back up so you never lose your data."
+                                "No backup yet. Save a backup so you never lose your invoices, customers, or worker records."
                             } else {
-                                "Your last backup is over 7 days old. Back up so you never lose your data."
+                                "Your last backup is over 7 days old. Back up now to keep your business data safe."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = c.onSurface,
                         )
-                        Button(
+                        AppPrimaryButton(
+                            text = if (settings.drive.connected) "Back up to Google Drive" else "Back up now",
                             onClick = {
-                                exportBackupLauncher.launch("abaya-bill-backup-${HisabCalculator.todayIso()}.json")
+                                if (settings.drive.connected) {
+                                    viewModel.backupNowToDrive(context)
+                                } else {
+                                    exportBackupLauncher.launch("abaya-bill-backup-${HisabCalculator.todayIso()}.json")
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("home_backup_now_button"),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary),
-                        ) {
-                            Text("Back up now")
-                        }
+                        )
                     }
                 }
             }
         }
 
-        // Two Stat Cards: Total sales | Total due
+        // Three Summary Cards: Total sales | Customers due | Workers to pay
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(c.primary)
-                        .padding(14.dp)
-                        .testTag("home_total_sales_card")
+                        .fillMaxWidth()
+                        .testTag("home_total_sales_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = c.primary,
                 ) {
-                    Column {
-                        Text(
-                            text = "Total sales",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.onPrimary.copy(alpha = 0.88f),
-                        )
-                        Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text(
+                                text = "Total sales",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = c.onPrimary.copy(alpha = 0.88f),
+                            )
+                            Text(
+                                text = "${invoices.size} invoice${if (invoices.size == 1) "" else "s"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.onPrimary.copy(alpha = 0.8f),
+                            )
+                        }
                         Text(
                             text = HisabCalculator.formatInr(totalSales),
                             style = MaterialTheme.typography.headlineSmall.copy(
@@ -190,71 +201,64 @@ fun HomeScreen(
                                 fontWeight = FontWeight.Bold,
                             ),
                             color = c.onPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(c.accent)
-                        .padding(14.dp)
-                        .testTag("home_total_due_card")
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column {
-                        Text(
-                            text = "Total due (pending)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.onAccent.copy(alpha = 0.9f),
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = HisabCalculator.formatInr(totalDue),
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontFamily = MonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = c.onAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    SummaryMetricCard(
+                        label = "Customers due",
+                        amount = HisabCalculator.formatInr(customersTotals.totalReceivable),
+                        subtitle = "${customersTotals.pendingCount} pending",
+                        accentColor = c.success,
+                        testTag = "home_customers_due_card",
+                        modifier = Modifier.weight(1f),
+                    )
+                    SummaryMetricCard(
+                        label = "Workers to pay",
+                        amount = HisabCalculator.formatInr(workersTotals.totalToPay),
+                        subtitle = "${workersTotals.pendingCount} pending",
+                        accentColor = c.danger,
+                        testTag = "home_workers_pay_card",
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
 
-        item {
-            SectionHeading("Recent invoices")
-        }
+        item { SectionHeading("Recent invoices") }
 
         if (invoices.isEmpty()) {
             item {
                 EmptyPanel(
-                    icon = Icons.Rounded.ReceiptLong,
+                    icon = Icons.AutoMirrored.Rounded.ReceiptLong,
                     title = "No invoices yet",
-                    description = "Tap the + button below to create your first invoice or add a customer.",
+                    description = "Tap the orange + button below to create your first A4 invoice.",
                     actionLabel = "Create Invoice",
                     onAction = onCreateInvoice,
                 )
             }
         } else {
-            itemsIndexed(invoices.take(30), key = { _, inv -> inv.id }) { index, inv ->
-                val accent = when (index % 3) {
-                    0 -> c.primary
-                    1 -> c.accent
-                    else -> c.success
-                }
-                AnimatedVisibility(
-                    visible = true,
-                    enter = fadeIn() + slideInVertically { it / 4 },
-                ) {
+            itemsIndexed(invoices.take(30), key = { _, inv -> inv.id }) { _, inv ->
+                val content: @Composable () -> Unit = {
                     InvoiceRowItem(
                         invoice = inv,
-                        accentColor = accent,
+                        accentColor = c.primary,
                         onClick = { onOpenInvoice(inv.id) },
                     )
+                }
+                if (reducedMotion) {
+                    content()
+                } else {
+                    AnimatedVisibility(
+                        visible = true,
+                        enter = fadeIn() + slideInVertically { it / 5 },
+                    ) {
+                        content()
+                    }
                 }
             }
         }
@@ -262,9 +266,53 @@ fun HomeScreen(
 }
 
 @Composable
+private fun SummaryMetricCard(
+    label: String,
+    amount: String,
+    subtitle: String,
+    accentColor: Color,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalAppColors.current
+    Surface(
+        modifier = modifier.testTag(testTag),
+        shape = RoundedCornerShape(14.dp),
+        color = c.surface,
+        border = BorderStroke(1.dp, c.outline),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = c.mutedText,
+                maxLines = 1,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = amount,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = MonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = accentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = c.mutedText,
+            )
+        }
+    }
+}
+
+@Composable
 fun InvoiceRowItem(
     invoice: BillingInvoiceEntity,
-    accentColor: androidx.compose.ui.graphics.Color,
+    accentColor: Color,
     onClick: () -> Unit,
 ) {
     val c = LocalAppColors.current
@@ -280,14 +328,14 @@ fun InvoiceRowItem(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = invoice.customerName.ifBlank { "No name" },
+                    text = invoice.customerName.ifBlank { "Walk-in Customer" },
                     style = MaterialTheme.typography.titleMedium,
                     color = c.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "#${invoice.invoiceNo} · ${invoice.dateIso}",
+                    text = "#${invoice.invoiceNo} • ${invoice.dateIso}",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.mutedText,
                 )

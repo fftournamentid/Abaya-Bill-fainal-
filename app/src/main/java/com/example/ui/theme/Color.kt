@@ -5,6 +5,9 @@ import androidx.compose.ui.graphics.luminance
 import kotlin.math.max
 import kotlin.math.min
 
+val BrandBlack = Color(0xFF0F0F0F)
+val BrandWhite = Color(0xFFFFFFFF)
+
 /**
  * Computes WCAG 2.1 contrast ratio between two colors (range 1.0 to 21.0).
  */
@@ -17,41 +20,48 @@ fun contrastRatio(a: Color, b: Color): Float {
 }
 
 /**
- * Picks white or near-black text for maximum WCAG AA (>= 4.5:1) contrast on any background.
+ * Automatically chooses whichever of white (#FFFFFF) or near-black (#0F0F0F)
+ * achieves the higher WCAG contrast ratio on [background].
  */
 fun contrastingTextColor(background: Color): Color {
-    val white = Color.White
-    val nearBlack = Color(0xFF090D16)
-    return if (contrastRatio(background, white) >= contrastRatio(background, nearBlack)) white else nearBlack
+    return if (contrastRatio(background, BrandWhite) >= contrastRatio(background, BrandBlack)) {
+        BrandWhite
+    } else {
+        BrandBlack
+    }
 }
 
 /**
- * Same contrast picker for Android graphic int colors (used in native PDF / Canvas renderer).
+ * Same automatic WCAG contrast picker for Android graphic int colors (PDF & Canvas renderer).
  */
 fun contrastingAndroidColor(bgArgb: Int): Int {
     val r = ((bgArgb shr 16) and 0xFF) / 255f
     val g = ((bgArgb shr 8) and 0xFF) / 255f
     val b = (bgArgb and 0xFF) / 255f
     val c = Color(r, g, b, 1f)
-    return if (contrastingTextColor(c) == Color.White) android.graphics.Color.WHITE else 0xFF090D16.toInt()
+    return if (contrastingTextColor(c) == BrandWhite) {
+        android.graphics.Color.WHITE
+    } else {
+        0xFF0F0F0F.toInt()
+    }
 }
 
 // Universal Semantic Financial Colors (Receivable ALWAYS Green, Payable ALWAYS Red)
-val ReceivableGreenLight = Color(0xFF047857)
-val ReceivableGreenDark = Color(0xFF10B981)
-val PayableRedLight = Color(0xFFBE123C)
-val PayableRedDark = Color(0xFFF43F5E)
+val ReceivableGreenLight = Color(0xFF16A34A)
+val ReceivableGreenDark = Color(0xFF4ADE80)
+val PayableRedLight = Color(0xFFDC2626)
+val PayableRedDark = Color(0xFFF87171)
 val WarningAmberLight = Color(0xFFD97706)
-val WarningAmberDark = Color(0xFFF59E0B)
+val WarningAmberDark = Color(0xFFFBBF24)
 
-// Party Avatar Palette (clean flat tones)
+// Clean flat avatar colors for customer & worker initials
 val PartyAvatarColors = listOf(
-    Color(0xFF7C3AED),
-    Color(0xFF059669),
-    Color(0xFF2563EB),
-    Color(0xFFD97706),
-    Color(0xFFDB2777),
-    Color(0xFF0D9488),
-    Color(0xFF4F46E5),
     Color(0xFFEA580C),
+    Color(0xFF1D4ED8),
+    Color(0xFF15803D),
+    Color(0xFF7C3AED),
+    Color(0xFFBE185D),
+    Color(0xFF0F766E),
+    Color(0xFF334155),
+    Color(0xFFB45309),
 )

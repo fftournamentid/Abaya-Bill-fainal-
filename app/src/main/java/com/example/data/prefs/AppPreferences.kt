@@ -10,8 +10,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.AppAccent
 import com.example.ui.theme.AppThemeMode
-import com.example.ui.theme.AppThemePreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -24,10 +24,10 @@ data class BusinessDetails(
     val phone: String = "",
 )
 
-data class DriveBackupConfig(
-    val clientId: String = "",
+data class DriveBackupState(
     val email: String = "",
     val connected: Boolean = false,
+    val autoBackupWeekly: Boolean = true,
 )
 
 data class UpiProfile(
@@ -37,15 +37,17 @@ data class UpiProfile(
 
 data class AppSettings(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val themePreset: AppThemePreset = AppThemePreset.VIOLET_ORANGE,
+    val accent: AppAccent = AppAccent.ORANGE,
     val business: BusinessDetails = BusinessDetails(),
     val defaultDesignId: String = "d1",
-    val defaultColorId: String = "t3",
+    val defaultColorId: String = "c2", // Orange & White
+    val invoicePrefix: String = "",
     val nextInvoiceNo: Int = 1,
     val lastBackupMillis: Long = 0L,
-    val drive: DriveBackupConfig = DriveBackupConfig(),
+    val drive: DriveBackupState = DriveBackupState(),
     val upi: UpiProfile = UpiProfile(),
     val customCategories: List<String> = emptyList(),
+    val customWorkerRoles: List<String> = emptyList(),
     val alertDaysThreshold: Int = 7,
 )
 
@@ -53,61 +55,65 @@ class AppPreferences(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
-        val THEME_PRESET = stringPreferencesKey("theme_preset")
+        val ACCENT = stringPreferencesKey("app_accent")
         val BIZ_NAME = stringPreferencesKey("biz_name")
         val BIZ_ADDR = stringPreferencesKey("biz_addr")
         val BIZ_PHONE = stringPreferencesKey("biz_phone")
         val DEFAULT_DESIGN = stringPreferencesKey("default_design")
         val DEFAULT_COLOR = stringPreferencesKey("default_color")
+        val INVOICE_PREFIX = stringPreferencesKey("invoice_prefix")
         val NEXT_INV_NO = intPreferencesKey("next_inv_no")
         val LAST_BACKUP = longPreferencesKey("last_backup_millis")
-        val DRIVE_CLIENT_ID = stringPreferencesKey("drive_client_id")
         val DRIVE_EMAIL = stringPreferencesKey("drive_email")
         val DRIVE_CONNECTED = booleanPreferencesKey("drive_connected")
+        val AUTO_BACKUP_WEEKLY = booleanPreferencesKey("auto_backup_weekly")
         val UPI_ID = stringPreferencesKey("upi_id")
         val UPI_PAYEE = stringPreferencesKey("upi_payee")
         val CUSTOM_CATEGORIES = stringSetPreferencesKey("hisab_custom_categories")
+        val CUSTOM_WORKER_ROLES = stringSetPreferencesKey("worker_custom_roles")
         val ALERT_DAYS = intPreferencesKey("hisab_alert_days")
     }
 
     val settingsFlow: Flow<AppSettings> = context.abayaDataStore.data.map { p ->
         val mode = p[Keys.THEME_MODE]?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
             ?: AppThemeMode.SYSTEM
-        val preset = p[Keys.THEME_PRESET]?.let { runCatching { AppThemePreset.valueOf(it) }.getOrNull() }
-            ?: AppThemePreset.VIOLET_ORANGE
+        val accent = p[Keys.ACCENT]?.let { runCatching { AppAccent.valueOf(it) }.getOrNull() }
+            ?: AppAccent.ORANGE
 
         AppSettings(
             themeMode = mode,
-            themePreset = preset,
+            accent = accent,
             business = BusinessDetails(
                 name = p[Keys.BIZ_NAME] ?: "",
                 address = p[Keys.BIZ_ADDR] ?: "",
                 phone = p[Keys.BIZ_PHONE] ?: "",
             ),
             defaultDesignId = p[Keys.DEFAULT_DESIGN] ?: "d1",
-            defaultColorId = p[Keys.DEFAULT_COLOR] ?: "t3",
+            defaultColorId = p[Keys.DEFAULT_COLOR] ?: "c2",
+            invoicePrefix = p[Keys.INVOICE_PREFIX] ?: "",
             nextInvoiceNo = (p[Keys.NEXT_INV_NO] ?: 1).coerceAtLeast(1),
             lastBackupMillis = p[Keys.LAST_BACKUP] ?: 0L,
-            drive = DriveBackupConfig(
-                clientId = p[Keys.DRIVE_CLIENT_ID] ?: "",
+            drive = DriveBackupState(
                 email = p[Keys.DRIVE_EMAIL] ?: "",
                 connected = p[Keys.DRIVE_CONNECTED] ?: false,
+                autoBackupWeekly = p[Keys.AUTO_BACKUP_WEEKLY] ?: true,
             ),
             upi = UpiProfile(
                 upiId = p[Keys.UPI_ID] ?: "",
                 payeeName = p[Keys.UPI_PAYEE] ?: "",
             ),
             customCategories = p[Keys.CUSTOM_CATEGORIES]?.toList()?.sorted() ?: emptyList(),
+            customWorkerRoles = p[Keys.CUSTOM_WORKER_ROLES]?.toList()?.sorted() ?: emptyList(),
             alertDaysThreshold = (p[Keys.ALERT_DAYS] ?: 7).coerceIn(1, 365),
         )
     }
 
     suspend fun getSnapshot(): AppSettings = settingsFlow.first()
 
-    suspend fun updateAppearance(mode: AppThemeMode, preset: AppThemePreset) {
+    suspend fun updateAppearance(mode: AppThemeMode, accent: AppAccent) {
         context.abayaDataStore.edit {
             it[Keys.THEME_MODE] = mode.name
-            it[Keys.THEME_PRESET] = preset.name
+            it[Keys.ACCENT] = accent.name
         }
     }
 
@@ -116,6 +122,14 @@ class AppPreferences(private val context: Context) {
             it[Keys.BIZ_NAME] = details.name.trim()
             it[Keys.BIZ_ADDR] = details.address.trim()
             it[Keys.BIZ_PHONE] = details.phone.trim()
+        }
+    }
+
+    suspend fun updateInvoiceDefaults(designId: String, colorId: String, prefix: String) {
+        context.abayaDataStore.edit {
+            it[Keys.DEFAULT_DESIGN] = designId
+            it[Keys.DEFAULT_COLOR] = colorId
+            it[Keys.INVOICE_PREFIX] = prefix.trim()
         }
     }
 
@@ -150,12 +164,15 @@ class AppPreferences(private val context: Context) {
         context.abayaDataStore.edit { it[Keys.LAST_BACKUP] = timestampMillis }
     }
 
-    suspend fun updateDriveConfig(config: DriveBackupConfig) {
+    suspend fun updateDriveAccount(email: String, connected: Boolean) {
         context.abayaDataStore.edit {
-            it[Keys.DRIVE_CLIENT_ID] = config.clientId.trim()
-            it[Keys.DRIVE_EMAIL] = config.email.trim()
-            it[Keys.DRIVE_CONNECTED] = config.connected
+            it[Keys.DRIVE_EMAIL] = email.trim()
+            it[Keys.DRIVE_CONNECTED] = connected
         }
+    }
+
+    suspend fun setAutoBackupWeekly(enabled: Boolean) {
+        context.abayaDataStore.edit { it[Keys.AUTO_BACKUP_WEEKLY] = enabled }
     }
 
     suspend fun updateUpiProfile(profile: UpiProfile) {
@@ -171,6 +188,15 @@ class AppPreferences(private val context: Context) {
         context.abayaDataStore.edit { prefs ->
             val current = prefs[Keys.CUSTOM_CATEGORIES] ?: emptySet()
             prefs[Keys.CUSTOM_CATEGORIES] = current + clean
+        }
+    }
+
+    suspend fun addCustomWorkerRole(role: String) {
+        val clean = role.trim()
+        if (clean.isBlank()) return
+        context.abayaDataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_WORKER_ROLES] ?: emptySet()
+            prefs[Keys.CUSTOM_WORKER_ROLES] = current + clean
         }
     }
 

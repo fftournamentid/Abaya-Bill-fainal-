@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ViewQuilt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.material.icons.rounded.ViewQuilt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,8 +82,8 @@ fun InvoicePreviewScreen(
 
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val invoices by viewModel.billingInvoices.collectAsStateWithLifecycle()
-    val customers by viewModel.billingCustomers.collectAsStateWithLifecycle()
+    val invoices by viewModel.invoices.collectAsStateWithLifecycle()
+    val customers by viewModel.customers.collectAsStateWithLifecycle()
     val pdfState by viewModel.pdfExportState.collectAsStateWithLifecycle()
 
     val invoice = remember(invoices, invoiceId) { invoices.find { it.id == invoiceId } }
@@ -148,7 +148,7 @@ fun InvoicePreviewScreen(
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.5.dp, c.primary),
                     ) {
-                        Icon(Icons.Rounded.ViewQuilt, contentDescription = null, modifier = Modifier.size(18.dp), tint = c.primary)
+                        Icon(Icons.AutoMirrored.Rounded.ViewQuilt, contentDescription = null, modifier = Modifier.size(18.dp), tint = c.primary)
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = "Design: ${InvoiceTemplateRegistry.designFor(liveDesignId).name}",
@@ -165,15 +165,15 @@ fun InvoicePreviewScreen(
                             .height(48.dp)
                             .testTag("invoice_open_color_picker"),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.5.dp, c.accent),
+                        border = BorderStroke(1.5.dp, c.primary),
                     ) {
-                        Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp), tint = c.accent)
+                        Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp), tint = c.primary)
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = "Color: ${InvoiceTemplateRegistry.paletteFor(liveColorId).name}",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            color = c.accent,
+                            color = c.primary,
                         )
                     }
                 }
@@ -241,7 +241,7 @@ fun InvoicePreviewScreen(
                         onClick = {
                             val cust = invoice.customerId?.let { cid -> customers.find { it.id == cid } }
                             val body = ReminderHelper.invoiceSmsText(invoice, settings.business)
-                            ReminderHelper.openSms(context, cust?.phone.orEmpty(), body)
+                            ReminderHelper.openSms(context, cust?.mobile.orEmpty(), body)
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -300,7 +300,7 @@ fun InvoicePreviewScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (mode == SelectorSheetMode.DESIGN) "Choose Design (6)" else "Choose Color (10 + Custom)",
+                        text = if (mode == SelectorSheetMode.DESIGN) "Choose Design (6)" else "Choose Color (12 + Custom)",
                         style = MaterialTheme.typography.titleLarge,
                         color = c.onBackground,
                     )
@@ -334,7 +334,7 @@ fun InvoicePreviewScreen(
                                 onClick = { liveDesignId = spec.id },
                                 shape = RoundedCornerShape(14.dp),
                                 color = c.surface,
-                                border = BorderStroke(if (selected) 2.5.dp else 1.dp, if (selected) c.accent else c.outline),
+                                border = BorderStroke(if (selected) 2.5.dp else 1.dp, if (selected) c.primary else c.outline),
                                 modifier = Modifier.testTag("design_thumb_${spec.id}"),
                             ) {
                                 Column(modifier = Modifier.padding(8.dp)) {
@@ -347,7 +347,7 @@ fun InvoicePreviewScreen(
                                     Text(
                                         text = spec.name,
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = if (selected) c.accent else c.onSurface,
+                                        color = if (selected) c.primary else c.onSurface,
                                         maxLines = 1,
                                     )
                                 }
@@ -370,7 +370,7 @@ fun InvoicePreviewScreen(
                                 onClick = { liveColorId = pal.id },
                                 shape = RoundedCornerShape(14.dp),
                                 color = c.surface,
-                                border = BorderStroke(if (selected) 2.5.dp else 1.dp, if (selected) c.accent else c.outline),
+                                border = BorderStroke(if (selected) 2.5.dp else 1.dp, if (selected) c.primary else c.outline),
                                 modifier = Modifier.testTag("color_thumb_${pal.id}"),
                             ) {
                                 Column(modifier = Modifier.padding(8.dp)) {
@@ -382,7 +382,7 @@ fun InvoicePreviewScreen(
                                     Text(
                                         text = pal.name,
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = if (selected) c.accent else c.onSurface,
+                                        color = if (selected) c.primary else c.onSurface,
                                         maxLines = 1,
                                     )
                                 }
@@ -428,7 +428,7 @@ fun InvoicePreviewScreen(
                         .height(50.dp)
                         .testTag("template_apply_button"),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.onAccent),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary),
                 ) {
                     Text("Apply Template", style = MaterialTheme.typography.titleMedium)
                 }

@@ -12,11 +12,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.R
-import com.example.data.local.BillingCustomerSummary
 import com.example.data.local.BillingInvoiceEntity
-import com.example.data.local.HisabBalanceKind
+import com.example.data.local.CustomerSummary
 import com.example.data.local.HisabCalculator
-import com.example.data.local.HisabPartySummary
+import com.example.data.local.WorkerSummary
 import com.example.data.prefs.BusinessDetails
 
 object ReminderHelper {
@@ -72,9 +71,29 @@ object ReminderHelper {
         runCatching { context.startActivity(intent) }
     }
 
-    fun billingCustomerReminderText(summary: BillingCustomerSummary, business: BusinessDetails): String {
+    fun customerReminderText(summary: CustomerSummary, business: BusinessDetails): String {
         val biz = business.name.ifBlank { "Abaya Bill" }
-        return "Hello ${summary.customer.name}, your balance of ${HisabCalculator.formatInr(summary.dueAmount)} is pending. Please pay at your earliest. – $biz"
+        val amt = HisabCalculator.formatInr(summary.displayAmount)
+        return when {
+            summary.isPending ->
+                "Hello ${summary.customer.name}, friendly reminder from $biz: your pending balance is $amt. Please settle at your earliest convenience. Thank you."
+            summary.isAdvance ->
+                "Hello ${summary.customer.name}, update from $biz: you have an advance credit of $amt with us."
+            else ->
+                "Hello ${summary.customer.name}, your account with $biz is settled (₹0 balance). Thank you!"
+        }
+    }
+
+    fun workerSummaryText(summary: WorkerSummary, business: BusinessDetails): String {
+        val biz = business.name.ifBlank { "Abaya Bill" }
+        val balText = when {
+            summary.isPending -> "Balance to pay: ${HisabCalculator.formatInr(summary.balanceToPay)}"
+            summary.isAdvance -> "Advance given: ${HisabCalculator.formatInr(summary.displayAmount)}"
+            else -> "Balance: Settled (₹0)"
+        }
+        return "$biz – Worker Summary (${summary.worker.name}, ${summary.worker.role}): " +
+            "Total Earned ${HisabCalculator.formatInr(summary.totalEarned)}, " +
+            "Paid ${HisabCalculator.formatInr(summary.totalPaid)}, $balText."
     }
 
     fun invoiceSmsText(invoice: BillingInvoiceEntity, business: BusinessDetails): String {
@@ -82,25 +101,12 @@ object ReminderHelper {
         return "$seller – Invoice #${invoice.invoiceNo} – ${HisabCalculator.formatQty(invoice.totalQty)} pcs – Total ${HisabCalculator.formatInr(invoice.totalAmount)}"
     }
 
-    fun hisabReminderText(summary: HisabPartySummary, business: BusinessDetails): String {
-        val biz = business.name.ifBlank { "My Hisab" }
-        val amt = HisabCalculator.formatInr(summary.displayAmount)
-        return when (summary.kind) {
-            HisabBalanceKind.TO_RECEIVE ->
-                "Hello ${summary.party.name}, reminder from $biz: your pending balance is $amt (To Receive). Please settle at your earliest. Thank you."
-            HisabBalanceKind.TO_PAY ->
-                "Hello ${summary.party.name}, update from $biz: our payable balance is $amt. We will process your payment soon."
-            HisabBalanceKind.SETTLED ->
-                "Hello ${summary.party.name}, your My Hisab account with $biz is settled (₹0 balance)."
-        }
-    }
-
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(
                 CHANNEL_ID,
                 "Abaya Bill Reminders",
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
                 description = "Weekly backup reminders and payment alerts."
             }

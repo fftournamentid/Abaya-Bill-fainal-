@@ -3,6 +3,6 @@
     <item
         android:width="72dp"
         android:height="72dp"
-        android:drawable="@drawable/ic_abaya_logo"
+        android:drawable="@drawable/abaya_logo_adaptive_fg"
         android:gravity="center" />
 </layer-list>

@@ -172,7 +172,7 @@ fun WorkerDetailScreen(
                 }
                 val balanceHeadline = when {
                     summary.isPending -> HisabCalculator.formatInr(summary.balanceToPay)
-                    summary.isAdvance -> "Advance ${HisabCalculator.formatInr(summary.displayAmount)}"
+                    summary.isAdvance -> "Advance ${HisabCalculator.formatInr(summary.absoluteBalance)}"
                     else -> "₹0"
                 }
                 val balanceSubLabel = when {
@@ -214,7 +214,7 @@ fun WorkerDetailScreen(
                         )
                         WorkerMetricPill(
                             label = if (summary.isAdvance) "Advance" else "Balance to pay",
-                            value = HisabCalculator.formatInr(summary.displayAmount),
+                            value = HisabCalculator.formatInr(summary.absoluteBalance),
                             valueColor = balanceColor,
                             modifier = Modifier.weight(1f),
                         )

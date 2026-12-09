@@ -73,7 +73,7 @@ object ReminderHelper {
 
     fun customerReminderText(summary: CustomerSummary, business: BusinessDetails): String {
         val biz = business.name.ifBlank { "Abaya Bill" }
-        val amt = HisabCalculator.formatInr(summary.displayAmount)
+        val amt = HisabCalculator.formatInr(summary.absoluteBalance)
         return when {
             summary.isPending ->
                 "Hello ${summary.customer.name}, friendly reminder from $biz: your pending balance is $amt. Please settle at your earliest convenience. Thank you."
@@ -88,7 +88,7 @@ object ReminderHelper {
         val biz = business.name.ifBlank { "Abaya Bill" }
         val balText = when {
             summary.isPending -> "Balance to pay: ${HisabCalculator.formatInr(summary.balanceToPay)}"
-            summary.isAdvance -> "Advance given: ${HisabCalculator.formatInr(summary.displayAmount)}"
+            summary.isAdvance -> "Advance given: ${HisabCalculator.formatInr(summary.absoluteBalance)}"
             else -> "Balance: Settled (₹0)"
         }
         return "$biz – Worker Summary (${summary.worker.name}, ${summary.worker.role}): " +

@@ -60,12 +60,12 @@ data class CustomerSummary(
     val totalGot: Double,
     val eventCount: Int,
     val lastActivityMillis: Long,
-    val lastNote: String,
+    val recentNote: String,
     val hasTodayActivity: Boolean,
 ) {
     val isPending: Boolean get() = balance > 0.005
     val isAdvance: Boolean get() = balance < -0.005
-    val displayAmount: Double get() = abs(balance)
+    val absoluteBalance: Double get() = abs(balance)
 }
 
 data class CustomersTotals(
@@ -115,7 +115,7 @@ data class WorkerSummary(
 ) {
     val isPending: Boolean get() = balanceToPay > 0.005
     val isAdvance: Boolean get() = balanceToPay < -0.005
-    val displayAmount: Double get() = abs(balanceToPay)
+    val absoluteBalance: Double get() = abs(balanceToPay)
 }
 
 data class WorkersTotals(
@@ -181,7 +181,7 @@ object HisabCalculator {
 
         val events = buildCustomerEventsSortedAsc(custInvoices, custEntries)
         var lastMillis = customer.createdAt
-        var lastNote = customer.notes.ifBlank {
+        var recentNote = customer.notes.ifBlank {
             if (opening > EPS) "Opening balance ${formatInr(opening)}" else ""
         }
         var hasToday = false
@@ -189,7 +189,7 @@ object HisabCalculator {
         for (ev in events) {
             if (ev.sortMillis >= lastMillis) {
                 lastMillis = ev.sortMillis
-                lastNote = when (ev) {
+                recentNote = when (ev) {
                     is CustomerTimelineEvent.InvoiceEvent ->
                         "Invoice #${ev.invoice.invoiceNo} • ${formatInr(ev.invoice.totalAmount)}"
                     is CustomerTimelineEvent.LedgerEvent ->
@@ -213,7 +213,7 @@ object HisabCalculator {
             totalGot = totalGot,
             eventCount = events.size,
             lastActivityMillis = lastMillis,
-            lastNote = lastNote,
+            recentNote = recentNote,
             hasTodayActivity = hasToday,
         )
     }

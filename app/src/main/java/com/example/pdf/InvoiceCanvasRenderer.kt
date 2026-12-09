@@ -599,7 +599,7 @@ object InvoiceCanvasRenderer {
             .filter { it.isNotBlank() }.joinToString(" • ")
         canvas.drawText(ellipsize(sub, 52), margin + 12f, y + 44f, tp(0xFF606060.toInt(), 10f))
         canvas.drawText(statusText, pageW - margin - 12f, y + 22f, tp(statusColor, 10f, true, Paint.Align.RIGHT))
-        canvas.drawText(HisabCalculator.formatInr(summary.displayAmount), pageW - margin - 12f, y + 48f, tp(statusColor, 18f, true, Paint.Align.RIGHT))
+        canvas.drawText(HisabCalculator.formatInr(summary.absoluteBalance), pageW - margin - 12f, y + 48f, tp(statusColor, 18f, true, Paint.Align.RIGHT))
 
         y += 84f
 
@@ -741,8 +741,8 @@ object InvoiceCanvasRenderer {
             tp(0xFF0F0F0F.toInt(), 9.5f, true),
         )
         canvas.drawText(statusLabel, pageW - margin - 12f, y + 24f, tp(statusColor, 10f, true, Paint.Align.RIGHT))
-        val balText = if (summary.isAdvance) "Advance ${HisabCalculator.formatInr(summary.displayAmount)}"
-        else HisabCalculator.formatInr(summary.displayAmount)
+        val balText = if (summary.isAdvance) "Advance ${HisabCalculator.formatInr(summary.absoluteBalance)}"
+        else HisabCalculator.formatInr(summary.absoluteBalance)
         canvas.drawText(balText, pageW - margin - 12f, y + 50f, tp(statusColor, 16f, true, Paint.Align.RIGHT))
 
         y += 90f

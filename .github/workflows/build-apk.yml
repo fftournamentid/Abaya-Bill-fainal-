@@ -50,6 +50,9 @@ jobs:
             echo "GOOGLE_DRIVE_WEB_CLIENT_ID=$GOOGLE_DRIVE_WEB_CLIENT_ID" > .env
           fi
 
+      - name: Remove legacy My Hisab folder if still present from older commits
+        run: rm -rf app/src/main/java/com/example/ui/screens/hisab
+
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 

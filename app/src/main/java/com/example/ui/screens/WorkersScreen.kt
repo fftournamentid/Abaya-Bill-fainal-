@@ -397,9 +397,9 @@ private fun WorkerRowCard(
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = if (summary.isAdvance) {
-                        "Adv ${HisabCalculator.formatInr(summary.displayAmount)}"
+                        "Adv ${HisabCalculator.formatInr(summary.absoluteBalance)}"
                     } else {
-                        HisabCalculator.formatInr(summary.displayAmount)
+                        HisabCalculator.formatInr(summary.absoluteBalance)
                     },
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = MonoFontFamily,

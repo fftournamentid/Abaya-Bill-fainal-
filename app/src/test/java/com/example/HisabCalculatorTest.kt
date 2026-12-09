@@ -132,7 +132,7 @@ class HisabCalculatorTest {
         assertEquals(-300.0, summary.balanceToPay, 0.001)
         assertTrue(summary.isAdvance)
         assertFalse(summary.isPending)
-        assertEquals(300.0, summary.displayAmount, 0.001)
+        assertEquals(300.0, summary.absoluteBalance, 0.001)
         assertEquals(10.0, summary.piecesThisMonth, 0.001)
         assertEquals(3000.0, summary.paidThisMonth, 0.001)
         assertTrue(summary.hasTodayActivity)

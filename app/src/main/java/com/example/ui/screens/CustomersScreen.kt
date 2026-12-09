@@ -197,7 +197,7 @@ fun CustomersScreen(
                 s.customer.name.contains(searchQuery, ignoreCase = true) ||
                 s.customer.mobile.contains(searchQuery, ignoreCase = true) ||
                 s.customer.category.contains(searchQuery, ignoreCase = true) ||
-                s.lastNote.contains(searchQuery, ignoreCase = true)
+                s.recentNote.contains(searchQuery, ignoreCase = true)
             fMatch && qMatch
         }
         when (sortMode) {
@@ -752,9 +752,9 @@ private fun CustomerListCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (summary.lastNote.isNotBlank()) {
+                if (summary.recentNote.isNotBlank()) {
                     Text(
-                        text = summary.lastNote,
+                        text = summary.recentNote,
                         style = MaterialTheme.typography.labelSmall,
                         color = c.mutedText,
                         maxLines = 1,
@@ -765,7 +765,7 @@ private fun CustomerListCard(
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = HisabCalculator.formatInr(summary.displayAmount),
+                    text = HisabCalculator.formatInr(summary.absoluteBalance),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = MonoFontFamily,
                         fontWeight = FontWeight.Bold,

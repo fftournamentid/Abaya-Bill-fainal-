@@ -169,7 +169,7 @@ fun CustomerDetailScreen(
                             )
                         }
                         Text(
-                            text = HisabCalculator.formatInr(summary.displayAmount),
+                            text = HisabCalculator.formatInr(summary.absoluteBalance),
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontFamily = MonoFontFamily,
                                 fontWeight = FontWeight.Bold,

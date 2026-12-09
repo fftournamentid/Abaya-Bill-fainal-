@@ -66,10 +66,17 @@ data class CustomerSummary(
     val isPending: Boolean get() = balance > 0.005
     val isAdvance: Boolean get() = balance < -0.005
     val absoluteBalance: Double get() = abs(balance)
+    val billed: Double get() = HisabCalculator.round2(totalInvoiced + totalGave)
+    val received: Double get() = HisabCalculator.round2(totalGot)
+    val pending: Double get() = balance
 }
 
 data class CustomersTotals(
     val totalReceivable: Double = 0.0,
+    val totalOpening: Double = 0.0,
+    val totalBilled: Double = 0.0,
+    val totalReceived: Double = 0.0,
+    val totalPending: Double = 0.0,
     val customerCount: Int = 0,
     val todayCount: Int = 0,
     val pendingCount: Int = 0,
@@ -248,17 +255,31 @@ object HisabCalculator {
 
     fun calculateCustomersTotals(summaries: List<CustomerSummary>): CustomersTotals {
         var totalRec = 0.0
+        var totalOpening = 0.0
+        var totalBilled = 0.0
+        var totalReceived = 0.0
         var today = 0
         var pending = 0
         for (s in summaries) {
+            totalOpening += round2(s.customer.openingBalance.coerceAtLeast(0.0))
+            totalBilled += s.billed
+            totalReceived += s.received
             if (s.hasTodayActivity) today++
             if (s.balance > EPS) {
                 totalRec += s.balance
                 pending++
             }
         }
+        val rOpening = round2(totalOpening)
+        val rBilled = round2(totalBilled)
+        val rReceived = round2(totalReceived)
+        val rPending = normalizeZero(rOpening + rBilled - rReceived)
         return CustomersTotals(
             totalReceivable = round2(totalRec),
+            totalOpening = rOpening,
+            totalBilled = rBilled,
+            totalReceived = rReceived,
+            totalPending = rPending,
             customerCount = summaries.size,
             todayCount = today,
             pendingCount = pending,

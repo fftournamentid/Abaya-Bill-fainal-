@@ -1,12 +1,16 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -15,11 +19,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,10 +39,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddChart
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Settings
@@ -62,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -69,17 +78,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.NotificationTargetRoute
+import com.example.data.local.PerformanceEntryType
 import com.example.ui.components.AppPrimaryButton
 import com.example.ui.components.ConfirmDialog
 import com.example.ui.screens.AddEditCustomerDialog
 import com.example.ui.screens.AddEditWorkerDialog
+import com.example.ui.screens.AddPerformanceScreen
 import com.example.ui.screens.CustomersScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InvoiceFormScreen
 import com.example.ui.screens.InvoicePreviewScreen
+import com.example.ui.screens.MyPerformanceScreen
+import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.ProfileSettingsScreen
 import com.example.ui.screens.WorkersScreen
 import com.example.ui.theme.AbayaBillTheme
+import com.example.ui.theme.AppAccent
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalReducedMotion
 import com.example.util.BackupPolicy
@@ -90,6 +105,13 @@ private sealed class AppOverlay {
     data object None : AppOverlay()
     data class InvoiceForm(val editingInvoiceId: Long? = null, val preselectedCustomerId: Long? = null) : AppOverlay()
     data class InvoicePreview(val invoiceId: Long) : AppOverlay()
+    data class AddPerformance(
+        val editingEntryId: Long? = null,
+        val initialType: String = PerformanceEntryType.CUT,
+        val returnToMyPerformance: Boolean = false,
+    ) : AppOverlay()
+    data object MyPerformance : AppOverlay()
+    data object Notifications : AppOverlay()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,11 +122,13 @@ fun AbayaBillApp(viewModel: MainViewModel) {
     val driveBusy by viewModel.driveBusy.collectAsStateWithLifecycle()
     val backupDoneTick by viewModel.backupDoneTick.collectAsStateWithLifecycle()
     val invoices by viewModel.invoices.collectAsStateWithLifecycle()
+    val performanceEntries by viewModel.performanceEntries.collectAsStateWithLifecycle()
     val pendingRestore by viewModel.pendingRestoreSnapshot.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
     var activeOverlay by remember { mutableStateOf<AppOverlay>(AppOverlay.None) }
+    var isHomeDrawerOpen by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var showAddCustomerDialog by remember { mutableStateOf(false) }
     var showAddWorkerDialog by remember { mutableStateOf(false) }
@@ -136,7 +160,8 @@ fun AbayaBillApp(viewModel: MainViewModel) {
         val reducedMotion = LocalReducedMotion.current
         val showBottomBar = activeOverlay is AppOverlay.None
 
-        Scaffold(
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
             containerColor = c.background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -178,7 +203,8 @@ fun AbayaBillApp(viewModel: MainViewModel) {
                             when (currentTab) {
                                 MainTab.HOME -> HomeScreen(
                                     viewModel = viewModel,
-                                    onOpenSettingsTab = { currentTab = MainTab.SETTINGS },
+                                    onOpenMenu = { isHomeDrawerOpen = true },
+                                    onOpenNotifications = { activeOverlay = AppOverlay.Notifications },
                                     onOpenInvoice = { id -> activeOverlay = AppOverlay.InvoicePreview(id) },
                                     onCreateInvoice = { activeOverlay = AppOverlay.InvoiceForm() },
                                 )
@@ -220,9 +246,84 @@ fun AbayaBillApp(viewModel: MainViewModel) {
                                 onEdit = { id -> activeOverlay = AppOverlay.InvoiceForm(editingInvoiceId = id) },
                             )
                         }
+
+                        is AppOverlay.AddPerformance -> {
+                            val editing = overlay.editingEntryId?.let { id -> performanceEntries.find { it.id == id } }
+                            AddPerformanceScreen(
+                                viewModel = viewModel,
+                                editingEntry = editing,
+                                initialType = overlay.initialType,
+                                onBack = {
+                                    activeOverlay = if (overlay.returnToMyPerformance) {
+                                        AppOverlay.MyPerformance
+                                    } else {
+                                        AppOverlay.None
+                                    }
+                                },
+                            )
+                        }
+
+                        is AppOverlay.MyPerformance -> {
+                            MyPerformanceScreen(
+                                viewModel = viewModel,
+                                onBack = { activeOverlay = AppOverlay.None },
+                                onAddNew = {
+                                    activeOverlay = AppOverlay.AddPerformance(returnToMyPerformance = true)
+                                },
+                                onEditEntry = { entry ->
+                                    activeOverlay = AppOverlay.AddPerformance(
+                                        editingEntryId = entry.id,
+                                        initialType = entry.type,
+                                        returnToMyPerformance = true,
+                                    )
+                                },
+                            )
+                        }
+
+                        is AppOverlay.Notifications -> {
+                            NotificationsScreen(
+                                viewModel = viewModel,
+                                onBack = { activeOverlay = AppOverlay.None },
+                                onOpenTarget = { route ->
+                                    when {
+                                        route == NotificationTargetRoute.SETTINGS_BACKUP -> {
+                                            activeOverlay = AppOverlay.None
+                                            currentTab = MainTab.SETTINGS
+                                        }
+                                        route == NotificationTargetRoute.MY_PERFORMANCE -> {
+                                            activeOverlay = AppOverlay.MyPerformance
+                                        }
+                                        NotificationTargetRoute.parseCustomerId(route) != null -> {
+                                            val cid = NotificationTargetRoute.parseCustomerId(route)
+                                            activeOverlay = AppOverlay.None
+                                            currentTab = MainTab.CUSTOMERS
+                                            selectedCustomerId = cid
+                                        }
+                                        else -> {
+                                            activeOverlay = AppOverlay.None
+                                        }
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        // Modal Left Navigation Drawer opened from Home hamburger icon
+        HomeNavigationDrawerOverlay(
+            visible = isHomeDrawerOpen && activeOverlay is AppOverlay.None && currentTab == MainTab.HOME,
+            onDismiss = { isHomeDrawerOpen = false },
+            onOpenAddPerformance = {
+                isHomeDrawerOpen = false
+                activeOverlay = AppOverlay.AddPerformance()
+            },
+            onOpenMyPerformance = {
+                isHomeDrawerOpen = false
+                activeOverlay = AppOverlay.MyPerformance
+            },
+        )
         }
 
         // Center (+) Create Bottom Sheet: Create Customer | Create Invoice | Add Worker
@@ -339,13 +440,19 @@ fun AbayaBillApp(viewModel: MainViewModel) {
 
         // Confirmed Atomic Restore Dialog
         pendingRestore?.let { snap ->
+            val perfLine = if (snap.performanceEntries.isNotEmpty()) {
+                "\n• ${snap.performanceEntries.size} performance entries"
+            } else {
+                ""
+            }
             ConfirmDialog(
                 title = "Restore Backup?",
                 message = "This will replace your current data with:\n" +
                     "• ${snap.customers.size} customers & ${snap.customerLedgerEntries.size} ledger entries\n" +
                     "• ${snap.invoices.size} invoices\n" +
-                    "• ${snap.workers.size} workers, ${snap.workerWorkEntries.size} work entries & ${snap.workerPayments.size} payments\n" +
-                    "• Business details, theme, and invoice defaults",
+                    "• ${snap.workers.size} workers, ${snap.workerWorkEntries.size} work entries & ${snap.workerPayments.size} payments" +
+                    perfLine +
+                    "\n• Business details, theme, and invoice defaults",
                 confirmText = "Restore Now",
                 isDanger = false,
                 onConfirm = { viewModel.confirmPendingRestore() },
@@ -671,6 +778,125 @@ private fun CreateSheetActionCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = c.mutedText,
                 )
+            }
+        }
+    }
+}
+
+private data class HomeDrawerItem(
+    val label: String,
+    val icon: ImageVector,
+    val testTag: String,
+    val onClick: () -> Unit,
+)
+
+/**
+ * Simple modal left navigation drawer (~80% screen width, max 320dp, dimmed scrim, 250ms slide).
+ * Designed around a flat item list so additional menu items can be appended cleanly later.
+ */
+@Composable
+private fun HomeNavigationDrawerOverlay(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onOpenAddPerformance: () -> Unit,
+    onOpenMyPerformance: () -> Unit,
+) {
+    BackHandler(enabled = visible) { onDismiss() }
+
+    val c = LocalAppColors.current
+    val reducedMotion = LocalReducedMotion.current
+    val animDuration = if (reducedMotion) 0 else 250
+    val orangeTint = if (c.isDark) AppAccent.ORANGE.darkPrimary else AppAccent.ORANGE.lightPrimary
+
+    val items = remember(onOpenAddPerformance, onOpenMyPerformance) {
+        listOf(
+            HomeDrawerItem(
+                label = "Add Performance",
+                icon = Icons.Rounded.AddChart,
+                testTag = "drawer_add_performance",
+                onClick = onOpenAddPerformance,
+            ),
+            HomeDrawerItem(
+                label = "My Performance",
+                icon = Icons.Rounded.Insights,
+                testTag = "drawer_my_performance",
+                onClick = onOpenMyPerformance,
+            ),
+        )
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val drawerWidth = (maxWidth * 0.80f).coerceAtMost(320.dp)
+
+        // Dimmed Scrim
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(animDuration)),
+            exit = fadeOut(tween(animDuration)),
+        ) {
+            val interactionSource = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onDismiss,
+                    )
+                    .testTag("home_drawer_scrim"),
+            )
+        }
+
+        // Left Sliding Panel
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInHorizontally(tween(animDuration)) { -it },
+            exit = slideOutHorizontally(tween(animDuration)) { -it },
+            modifier = Modifier.align(Alignment.CenterStart),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .width(drawerWidth)
+                    .fillMaxHeight()
+                    .testTag("home_navigation_drawer"),
+                color = c.surface,
+                shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(vertical = 16.dp),
+                ) {
+                    items.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .clickable(onClick = item.onClick)
+                                .padding(horizontal = 20.dp)
+                                .testTag(item.testTag),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = item.label,
+                                tint = orangeTint,
+                                modifier = Modifier.size(24.dp),
+                            )
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                                color = c.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

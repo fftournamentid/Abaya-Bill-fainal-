@@ -99,6 +99,80 @@ interface WorkerDao {
 }
 
 @Dao
+interface PerformanceDao {
+    @Query("SELECT * FROM performance_entries ORDER BY dateIso DESC, createdAt DESC, id DESC")
+    fun observeAll(): Flow<List<PerformanceEntryEntity>>
+
+    @Query("SELECT * FROM performance_entries ORDER BY id ASC")
+    suspend fun getAllOnce(): List<PerformanceEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: PerformanceEntryEntity): Long
+
+    @Query("DELETE FROM performance_entries WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface NotificationDao {
+    @Query("SELECT * FROM notifications ORDER BY createdAt DESC, id DESC")
+    fun observeAll(): Flow<List<NotificationEntity>>
+
+    @Query("SELECT COUNT(*) FROM notifications WHERE read = 0")
+    fun observeUnreadCount(): Flow<Int>
+
+    @Query("SELECT * FROM notifications WHERE dedupeKey = :dedupeKey LIMIT 1")
+    suspend fun findByDedupeKey(dedupeKey: String): NotificationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(item: NotificationEntity): Long
+
+    @Query("UPDATE notifications SET title = :title, message = :message, createdAt = :createdAt WHERE dedupeKey = :dedupeKey")
+    suspend fun updateExistingByDedupeKey(dedupeKey: String, title: String, message: String, createdAt: Long)
+
+    @Query("UPDATE notifications SET read = 1 WHERE id IN (:ids)")
+    suspend fun markReadByIds(ids: List<Long>)
+
+    @Query("UPDATE notifications SET read = 1 WHERE read = 0")
+    suspend fun markAllRead()
+
+    @Query("DELETE FROM notifications WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM notifications WHERE createdAt < :cutoffMillis")
+    suspend fun deleteOlderThan(cutoffMillis: Long)
+
+    @Query("DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY createdAt DESC, id DESC LIMIT :maxCount)")
+    suspend fun trimToLatest(maxCount: Int)
+
+    @Transaction
+    suspend fun insertIfAbsentAndPrune(
+        item: NotificationEntity,
+        cutoffMillis: Long,
+        maxCount: Int,
+        updateTextIfExists: Boolean = false,
+    ) {
+        val insertedId = insertIgnore(item)
+        if (insertedId == -1L && updateTextIfExists) {
+            updateExistingByDedupeKey(
+                dedupeKey = item.dedupeKey,
+                title = item.title,
+                message = item.message,
+                createdAt = item.createdAt,
+            )
+        }
+        deleteOlderThan(cutoffMillis)
+        trimToLatest(maxCount)
+    }
+
+    @Transaction
+    suspend fun prune(cutoffMillis: Long, maxCount: Int) {
+        deleteOlderThan(cutoffMillis)
+        trimToLatest(maxCount)
+    }
+}
+
+@Dao
 interface RestoreDao {
     @Query("DELETE FROM customer_ledger_entries")
     suspend fun clearCustomerLedgerEntries()
@@ -121,6 +195,9 @@ interface RestoreDao {
     @Query("DELETE FROM piece_rate_memory")
     suspend fun clearPieceRates()
 
+    @Query("DELETE FROM performance_entries")
+    suspend fun clearPerformanceEntries()
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCustomers(items: List<CustomerEntity>)
 
@@ -142,6 +219,9 @@ interface RestoreDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPieceRates(items: List<PieceRateMemoryEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPerformanceEntries(items: List<PerformanceEntryEntity>)
+
     @Transaction
     suspend fun atomicReplaceAll(
         customers: List<CustomerEntity>,
@@ -151,6 +231,7 @@ interface RestoreDao {
         workEntries: List<WorkerWorkEntryEntity>,
         workerPayments: List<WorkerPaymentEntity>,
         pieceRates: List<PieceRateMemoryEntity>,
+        performanceEntries: List<PerformanceEntryEntity> = emptyList(),
     ) {
         clearCustomerLedgerEntries()
         clearInvoices()
@@ -159,6 +240,7 @@ interface RestoreDao {
         clearWorkerPayments()
         clearWorkers()
         clearPieceRates()
+        clearPerformanceEntries()
 
         if (customers.isNotEmpty()) insertCustomers(customers)
         if (customerEntries.isNotEmpty()) insertCustomerLedgerEntries(customerEntries)
@@ -167,5 +249,6 @@ interface RestoreDao {
         if (workEntries.isNotEmpty()) insertWorkerWorkEntries(workEntries)
         if (workerPayments.isNotEmpty()) insertWorkerPayments(workerPayments)
         if (pieceRates.isNotEmpty()) insertPieceRates(pieceRates)
+        if (performanceEntries.isNotEmpty()) insertPerformanceEntries(performanceEntries)
     }
 }

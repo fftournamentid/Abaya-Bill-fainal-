@@ -24,6 +24,8 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.foundation.background
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -107,142 +109,161 @@ fun CustomerDetailScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Header bar
-        Row(
+        // Fixed Header: Name, balance, 3 numbers (Billed/Received/Pending), action buttons, and Timeline heading
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .background(c.background),
         ) {
-            IconButton(
-                onClick = onBack,
+            // Top bar: Back + Name + Balance badge + Edit + Delete
+            Row(
                 modifier = Modifier
-                    .size(48.dp)
-                    .testTag("customer_detail_back"),
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = c.onBackground)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = customer.name,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = c.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val info = listOf(customer.mobile, customer.category).filter { it.isNotBlank() }.joinToString(" • ")
-                if (info.isNotBlank()) {
-                    Text(info, style = MaterialTheme.typography.bodySmall, color = c.mutedText)
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("customer_detail_back"),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = c.onBackground)
                 }
-            }
-            IconButton(onClick = { showEditCustomer = true }, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.Edit, contentDescription = "Edit customer", tint = c.onBackground)
-            }
-            IconButton(onClick = { showDeleteCustomer = true }, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete customer", tint = c.danger)
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // Balance Card
-            item {
-                FlatCard {
-                    if (customer.address.isNotBlank()) {
-                        Text(customer.address, style = MaterialTheme.typography.bodySmall, color = c.mutedText)
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text(balLabel, style = MaterialTheme.typography.labelLarge, color = balColor)
-                            Text(
-                                text = "Billed ${HisabCalculator.formatInr(summary.totalInvoiced + summary.totalGave + customer.openingBalance)} • Recv ${HisabCalculator.formatInr(summary.totalGot)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = c.mutedText,
-                            )
-                        }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = customer.name,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = c.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val info = listOf(customer.mobile, customer.category, customer.address)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                    if (info.isNotBlank()) {
                         Text(
-                            text = HisabCalculator.formatInr(summary.absoluteBalance),
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontFamily = MonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = balColor,
-                            modifier = Modifier.testTag("customer_detail_balance"),
+                            text = info,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-            }
-
-            // Quick Actions: New Invoice, WhatsApp, Statement PDF, Call
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppPrimaryButton(
-                        text = "New Invoice",
-                        leadingIcon = Icons.AutoMirrored.Rounded.ReceiptLong,
-                        onClick = onNewInvoice,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("customer_new_invoice_button"),
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    modifier = Modifier.padding(end = 2.dp),
+                ) {
+                    Text(
+                        text = HisabCalculator.formatInr(summary.absoluteBalance),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = balColor,
+                        modifier = Modifier.testTag("customer_detail_balance"),
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                val msg = ReminderHelper.customerReminderText(summary, settings.business)
-                                ReminderHelper.openWhatsAppText(context, customer.mobile, msg)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("customer_whatsapp_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, c.outline),
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.success)
-                            Spacer(Modifier.width(4.dp))
-                            Text("WhatsApp", color = c.onBackground, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = { viewModel.shareCustomerStatementPdf(context, summary) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("customer_statement_pdf_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, c.outline),
-                        ) {
-                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.primary)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Statement", color = c.onBackground, maxLines = 1)
-                        }
-                        if (customer.mobile.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = { ReminderHelper.openDialer(context, customer.mobile) },
-                                modifier = Modifier.height(48.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, c.outline),
-                                contentPadding = PaddingValues(horizontal = 12.dp),
-                            ) {
-                                Icon(Icons.Rounded.Call, contentDescription = "Call customer", modifier = Modifier.size(18.dp), tint = c.onBackground)
-                            }
-                        }
-                    }
+                    Text(
+                        text = balLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = balColor,
+                    )
+                }
+                IconButton(onClick = { showEditCustomer = true }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit customer", tint = c.onBackground, modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = { showDeleteCustomer = true }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete customer", tint = c.danger, modifier = Modifier.size(20.dp))
                 }
             }
 
-            // Timeline
-            item { SectionHeading("Timeline (${summary.eventCount})") }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // Three compact cards: Billed | Received | Pending
+                CustomerSummaryMetricsRow(
+                    billed = summary.billed,
+                    received = summary.received,
+                    pending = summary.pending,
+                    testTagPrefix = "customer_detail_summary",
+                )
 
+                // Compact Quick Actions Row: New Invoice, WhatsApp, Statement PDF, Call
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AppPrimaryButton(
+                        text = "Invoice",
+                        leadingIcon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                        onClick = onNewInvoice,
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .height(44.dp)
+                            .testTag("customer_new_invoice_button"),
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val msg = ReminderHelper.customerReminderText(summary, settings.business)
+                            ReminderHelper.openWhatsAppText(context, customer.mobile, msg)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("customer_whatsapp_button"),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, c.outline),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(15.dp), tint = c.success)
+                        Spacer(Modifier.width(4.dp))
+                        Text("WhatsApp", color = c.onBackground, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.shareCustomerStatementPdf(context, summary) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("customer_statement_pdf_button"),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, c.outline),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
+                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp), tint = c.primary)
+                        Spacer(Modifier.width(4.dp))
+                        Text("PDF", color = c.onBackground, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                    if (customer.mobile.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { ReminderHelper.openDialer(context, customer.mobile) },
+                            modifier = Modifier.height(44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, c.outline),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                        ) {
+                            Icon(Icons.Rounded.Call, contentDescription = "Call customer", modifier = Modifier.size(17.dp), tint = c.onBackground)
+                        }
+                    }
+                }
+
+                SectionHeading("Timeline (${summary.eventCount})")
+            }
+
+            HorizontalDivider(color = c.outline)
+        }
+
+        // Scrollable Timeline ONLY
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             if (customer.openingBalance > 0.005) {
                 item {
                     Surface(

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -210,13 +211,16 @@ fun CustomersScreen(
     val c = LocalAppColors.current
 
     Box(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // Header: Title + UPI QR icon button + summary line
-            item {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Fixed Header: Title + 3 summary cards (Billed/Received/Pending) + pills + search + filter chips
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(c.background)
+                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // Header: Title + UPI QR icon button + summary line
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -224,12 +228,12 @@ fun CustomersScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Customers",
-                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = c.onBackground,
                         )
                         Text(
                             text = "${totals.customerCount} Customers • ${totals.todayCount} Today • ${totals.pendingCount} Pending",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelSmall,
                             color = c.mutedText,
                         )
                     }
@@ -239,7 +243,7 @@ fun CustomersScreen(
                         color = c.surface,
                         border = BorderStroke(1.dp, c.outline),
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(44.dp)
                             .testTag("customers_upi_qr_button"),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -247,51 +251,16 @@ fun CustomersScreen(
                         }
                     }
                 }
-            }
 
-            // Single Green Receivable Card (Customer type only — no Supplier/Payable)
-            item {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("customers_receivable_card"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = c.success.copy(alpha = if (c.isDark) 0.16f else 0.10f),
-                    border = BorderStroke(1.dp, c.success.copy(alpha = 0.5f)),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text(
-                                text = "Receivable",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = c.success,
-                            )
-                            Text(
-                                text = "Total pending from customers",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = c.mutedText,
-                            )
-                        }
-                        Text(
-                            text = HisabCalculator.formatInr(totals.totalReceivable),
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontFamily = MonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = c.success,
-                        )
-                    }
-                }
-            }
+                // Three compact cards in one row (~72dp): Billed | Received | Pending
+                CustomerSummaryMetricsRow(
+                    billed = totals.totalBilled,
+                    received = totals.totalReceived,
+                    pending = totals.totalPending,
+                    testTagPrefix = "customers_summary",
+                )
 
-            // Pills: Customers (n) | History (n) | Alerts (n)
-            item {
+                // Pills: Customers (n) | History (n) | Alerts (n)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -321,273 +290,280 @@ fun CustomersScreen(
                             .testTag("customers_pill_alerts"),
                     )
                 }
-            }
 
-            when (activePill) {
-                CustomerPill.CUSTOMERS -> {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FlatSearchBar(
-                                query = searchQuery,
-                                onQueryChange = { searchQuery = it },
-                                placeholder = "Search name, phone, note…",
-                                testTag = "customers_search_input",
-                                modifier = Modifier.weight(1f),
-                            )
-                            Box {
-                                Surface(
-                                    onClick = { sortMenuOpen = true },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = c.surface,
-                                    border = BorderStroke(1.dp, c.outline),
-                                    modifier = Modifier
-                                        .size(54.dp)
-                                        .testTag("customers_sort_button"),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.SwapVert, contentDescription = "Sort customers", tint = c.onSurface)
-                                    }
-                                }
-                                DropdownMenu(
-                                    expanded = sortMenuOpen,
-                                    onDismissRequest = { sortMenuOpen = false },
-                                ) {
-                                    CustomerSort.entries.forEach { option ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = if (sortMode == option) "✓ ${option.label}" else option.label,
-                                                    fontWeight = if (sortMode == option) FontWeight.Bold else FontWeight.Normal,
-                                                )
-                                            },
-                                            onClick = {
-                                                sortMode = option
-                                                sortMenuOpen = false
-                                            },
-                                        )
-                                    }
+                // Pinned Search + Filter chips when viewing Customers list
+                if (activePill == CustomerPill.CUSTOMERS) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FlatSearchBar(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            placeholder = "Search name, phone, note…",
+                            testTag = "customers_search_input",
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box {
+                            Surface(
+                                onClick = { sortMenuOpen = true },
+                                shape = RoundedCornerShape(12.dp),
+                                color = c.surface,
+                                border = BorderStroke(1.dp, c.outline),
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .testTag("customers_sort_button"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.SwapVert, contentDescription = "Sort customers", tint = c.onSurface)
                                 }
                             }
-                        }
-                    }
-
-                    // Filter chips: All, Pending, Today, 30 Days
-                    item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(CustomerFilter.entries) { filter ->
-                                AppChoiceChip(
-                                    label = filter.label,
-                                    selected = selectedFilter == filter,
-                                    onClick = { selectedFilter = filter },
-                                    modifier = Modifier.testTag("customers_filter_${filter.name.lowercase()}"),
-                                )
-                            }
-                        }
-                    }
-
-                    if (filteredCustomers.isEmpty()) {
-                        item {
-                            EmptyPanel(
-                                icon = Icons.Rounded.People,
-                                title = if (summaries.isEmpty()) "No customers yet" else "No matching customers",
-                                description = if (summaries.isEmpty()) {
-                                    "Add a customer to create A4 invoices and track their unified credit ledger."
-                                } else {
-                                    "Try another search term or switch the filter."
-                                },
-                                actionLabel = if (summaries.isEmpty()) "Add Customer" else null,
-                                onAction = if (summaries.isEmpty()) { { showAddDialog = true } } else null,
-                            )
-                        }
-                    } else {
-                        items(filteredCustomers, key = { it.customer.id }) { summary ->
-                            CustomerListCard(
-                                summary = summary,
-                                onClick = { onSelectCustomer(summary.customer.id) },
-                                onEdit = { editingCustomer = summary.customer },
-                                onDelete = { deletingCustomer = summary.customer },
-                                onCall = { ReminderHelper.openDialer(context, summary.customer.mobile) },
-                                onWhatsApp = {
-                                    val msg = ReminderHelper.customerReminderText(summary, settings.business)
-                                    ReminderHelper.openWhatsAppText(context, summary.customer.mobile, msg)
-                                },
-                                onStatementPdf = { viewModel.shareCustomerStatementPdf(context, summary) },
-                            )
-                        }
-                    }
-                }
-
-                CustomerPill.HISTORY -> {
-                    if (allHistory.isEmpty()) {
-                        item {
-                            EmptyPanel(
-                                icon = Icons.AutoMirrored.Rounded.ReceiptLong,
-                                title = "No customer history yet",
-                                description = "Invoices, You Gave, and You Got entries appear here newest first.",
-                            )
-                        }
-                    } else {
-                        items(
-                            items = allHistory,
-                            key = { row ->
-                                when (row) {
-                                    is GlobalHistoryRow.Inv -> "h_inv_${row.id}"
-                                    is GlobalHistoryRow.Entry -> "h_ent_${row.id}"
-                                }
-                            },
-                        ) { row ->
-                            when (row) {
-                                is GlobalHistoryRow.Inv -> {
-                                    Surface(
-                                        onClick = { onOpenInvoice(row.id) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = c.surface,
-                                        border = BorderStroke(1.dp, c.outline),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(row.title, style = MaterialTheme.typography.titleSmall, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("${row.dIso} • Invoice", style = MaterialTheme.typography.bodySmall, color = c.mutedText)
-                                            }
+                            DropdownMenu(
+                                expanded = sortMenuOpen,
+                                onDismissRequest = { sortMenuOpen = false },
+                            ) {
+                                CustomerSort.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = {
                                             Text(
-                                                text = HisabCalculator.formatInr(row.amount),
-                                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
-                                                color = c.primary,
+                                                text = if (sortMode == option) "✓ ${option.label}" else option.label,
+                                                fontWeight = if (sortMode == option) FontWeight.Bold else FontWeight.Normal,
                                             )
-                                        }
-                                    }
-                                }
-                                is GlobalHistoryRow.Entry -> {
-                                    val isGave = row.type == CustomerEntryType.GAVE
-                                    val col = if (isGave) c.danger else c.success
-                                    Surface(
-                                        onClick = { onSelectCustomer(row.cId) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = c.surface,
-                                        border = BorderStroke(1.dp, c.outline),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(row.custName, style = MaterialTheme.typography.titleSmall, color = c.onSurface)
-                                                Text(
-                                                    text = "${row.dIso} • ${row.note.ifBlank { if (isGave) "You Gave" else "You Got" }}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = c.mutedText,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            Column(horizontalAlignment = Alignment.End) {
-                                                Text(
-                                                    text = HisabCalculator.formatInr(row.amount),
-                                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
-                                                    color = col,
-                                                )
-                                                Text(if (isGave) "You Gave" else "You Got", style = MaterialTheme.typography.labelSmall, color = col)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                CustomerPill.ALERTS -> {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Pending longer than:", style = MaterialTheme.typography.labelMedium, color = c.mutedText)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(3, 7, 15, 30).forEach { days ->
-                                    AppChoiceChip(
-                                        label = "${days}d",
-                                        selected = settings.alertDaysThreshold == days,
-                                        onClick = { viewModel.setAlertDaysThreshold(days) },
+                                        },
+                                        onClick = {
+                                            sortMode = option
+                                            sortMenuOpen = false
+                                        },
                                     )
                                 }
                             }
                         }
                     }
 
-                    if (alertCustomers.isEmpty()) {
-                        item {
-                            EmptyPanel(
-                                icon = Icons.Rounded.NotificationsActive,
-                                title = "No overdue alerts",
-                                description = "Customers pending longer than ${settings.alertDaysThreshold} days appear here for one-tap WhatsApp or SMS reminders.",
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(CustomerFilter.entries) { filter ->
+                            AppChoiceChip(
+                                label = filter.label,
+                                selected = selectedFilter == filter,
+                                onClick = { selectedFilter = filter },
+                                modifier = Modifier.testTag("customers_filter_${filter.name.lowercase()}"),
                             )
                         }
-                    } else {
-                        items(alertCustomers, key = { "alert_${it.customer.id}" }) { summary ->
-                            val msg = ReminderHelper.customerReminderText(summary, settings.business)
-                            Surface(
-                                onClick = { onSelectCustomer(summary.customer.id) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = c.surface,
-                                border = BorderStroke(1.dp, c.outline),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(summary.customer.name, style = MaterialTheme.typography.titleMedium, color = c.onSurface)
+                    }
+                } else if (activePill == CustomerPill.ALERTS) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Pending longer than:", style = MaterialTheme.typography.labelMedium, color = c.mutedText)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(3, 7, 15, 30).forEach { days ->
+                                AppChoiceChip(
+                                    label = "${days}d",
+                                    selected = settings.alertDaysThreshold == days,
+                                    onClick = { viewModel.setAlertDaysThreshold(days) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = c.outline)
+
+            // Scrollable List ONLY
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                when (activePill) {
+                    CustomerPill.CUSTOMERS -> {
+                        if (filteredCustomers.isEmpty()) {
+                            item {
+                                EmptyPanel(
+                                    icon = Icons.Rounded.People,
+                                    title = if (summaries.isEmpty()) "No customers yet" else "No matching customers",
+                                    description = if (summaries.isEmpty()) {
+                                        "Add a customer to create A4 invoices and track their unified credit ledger."
+                                    } else {
+                                        "Try another search term or switch the filter."
+                                    },
+                                    actionLabel = if (summaries.isEmpty()) "Add Customer" else null,
+                                    onAction = if (summaries.isEmpty()) { { showAddDialog = true } } else null,
+                                )
+                            }
+                        } else {
+                            items(filteredCustomers, key = { it.customer.id }) { summary ->
+                                CustomerListCard(
+                                    summary = summary,
+                                    onClick = { onSelectCustomer(summary.customer.id) },
+                                    onEdit = { editingCustomer = summary.customer },
+                                    onDelete = { deletingCustomer = summary.customer },
+                                    onCall = { ReminderHelper.openDialer(context, summary.customer.mobile) },
+                                    onWhatsApp = {
+                                        val msg = ReminderHelper.customerReminderText(summary, settings.business)
+                                        ReminderHelper.openWhatsAppText(context, summary.customer.mobile, msg)
+                                    },
+                                    onStatementPdf = { viewModel.shareCustomerStatementPdf(context, summary) },
+                                )
+                            }
+                        }
+                    }
+
+                    CustomerPill.HISTORY -> {
+                        if (allHistory.isEmpty()) {
+                            item {
+                                EmptyPanel(
+                                    icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                                    title = "No customer history yet",
+                                    description = "Invoices, You Gave, and You Got entries appear here newest first.",
+                                )
+                            }
+                        } else {
+                            items(
+                                items = allHistory,
+                                key = { row ->
+                                    when (row) {
+                                        is GlobalHistoryRow.Inv -> "h_inv_${row.id}"
+                                        is GlobalHistoryRow.Entry -> "h_ent_${row.id}"
+                                    }
+                                },
+                            ) { row ->
+                                when (row) {
+                                    is GlobalHistoryRow.Inv -> {
+                                        Surface(
+                                            onClick = { onOpenInvoice(row.id) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = c.surface,
+                                            border = BorderStroke(1.dp, c.outline),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(row.title, style = MaterialTheme.typography.titleSmall, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text("${row.dIso} • Invoice", style = MaterialTheme.typography.bodySmall, color = c.mutedText)
+                                                }
+                                                Text(
+                                                    text = HisabCalculator.formatInr(row.amount),
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
+                                                    color = c.primary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    is GlobalHistoryRow.Entry -> {
+                                        val isGave = row.type == CustomerEntryType.GAVE
+                                        val col = if (isGave) c.danger else c.success
+                                        Surface(
+                                            onClick = { onSelectCustomer(row.cId) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = c.surface,
+                                            border = BorderStroke(1.dp, c.outline),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(row.custName, style = MaterialTheme.typography.titleSmall, color = c.onSurface)
+                                                    Text(
+                                                        text = "${row.dIso} • ${row.note.ifBlank { if (isGave) "You Gave" else "You Got" }}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = c.mutedText,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                Column(horizontalAlignment = Alignment.End) {
+                                                    Text(
+                                                        text = HisabCalculator.formatInr(row.amount),
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
+                                                        color = col,
+                                                    )
+                                                    Text(if (isGave) "You Gave" else "You Got", style = MaterialTheme.typography.labelSmall, color = col)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    CustomerPill.ALERTS -> {
+                        if (alertCustomers.isEmpty()) {
+                            item {
+                                EmptyPanel(
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    title = "No overdue alerts",
+                                    description = "Customers pending longer than ${settings.alertDaysThreshold} days appear here for one-tap WhatsApp or SMS reminders.",
+                                )
+                            }
+                        } else {
+                            items(alertCustomers, key = { "alert_${it.customer.id}" }) { summary ->
+                                val msg = ReminderHelper.customerReminderText(summary, settings.business)
+                                Surface(
+                                    onClick = { onSelectCustomer(summary.customer.id) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = c.surface,
+                                    border = BorderStroke(1.dp, c.outline),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(summary.customer.name, style = MaterialTheme.typography.titleMedium, color = c.onSurface)
+                                                Text(
+                                                    text = "Last activity: ${HisabCalculator.formatMillisDate(summary.lastActivityMillis)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = c.mutedText,
+                                                )
+                                            }
                                             Text(
-                                                text = "Last activity: ${HisabCalculator.formatMillisDate(summary.lastActivityMillis)}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = c.mutedText,
+                                                text = HisabCalculator.formatInr(summary.balance),
+                                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
+                                                color = c.success,
                                             )
                                         }
-                                        Text(
-                                            text = HisabCalculator.formatInr(summary.balance),
-                                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
-                                            color = c.success,
-                                        )
-                                    }
-                                    Spacer(Modifier.height(10.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(
-                                            onClick = { ReminderHelper.openWhatsAppText(context, summary.customer.mobile, msg) },
-                                            modifier = Modifier.weight(1f).height(44.dp),
-                                            shape = RoundedCornerShape(10.dp),
-                                            border = BorderStroke(1.dp, c.outline),
-                                        ) {
-                                            Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.success)
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("WhatsApp", color = c.onSurface)
-                                        }
-                                        OutlinedButton(
-                                            onClick = { ReminderHelper.openSms(context, summary.customer.mobile, msg) },
-                                            modifier = Modifier.weight(1f).height(44.dp),
-                                            shape = RoundedCornerShape(10.dp),
-                                            border = BorderStroke(1.dp, c.outline),
-                                        ) {
-                                            Icon(Icons.Rounded.Sms, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.primary)
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("SMS", color = c.onSurface)
+                                        Spacer(Modifier.height(10.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = { ReminderHelper.openWhatsAppText(context, summary.customer.mobile, msg) },
+                                                modifier = Modifier.weight(1f).height(44.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, c.outline),
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.success)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("WhatsApp", color = c.onSurface)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { ReminderHelper.openSms(context, summary.customer.mobile, msg) },
+                                                modifier = Modifier.weight(1f).height(44.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, c.outline),
+                                            ) {
+                                                Icon(Icons.Rounded.Sms, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.primary)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("SMS", color = c.onSurface)
+                                            }
                                         }
                                     }
                                 }
@@ -650,6 +626,107 @@ fun CustomersScreen(
             },
             onDismiss = { deletingCustomer = null },
         )
+    }
+}
+
+/**
+ * Shared compact (~72dp) three-card summary row: Billed | Received | Pending.
+ * - Billed: neutral
+ * - Received: green
+ * - Pending: red when > 0, green when advance (< 0), neutral when settled (0)
+ */
+@Composable
+fun CustomerSummaryMetricsRow(
+    billed: Double,
+    received: Double,
+    pending: Double,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalAppColors.current
+    val pendingColor = when {
+        pending > 0.005 -> c.danger
+        pending < -0.005 -> c.success
+        else -> c.onSurface
+    }
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CompactMoneySummaryCard(
+            label = "Billed",
+            amountText = HisabCalculator.formatInr(billed),
+            valueColor = c.onSurface,
+            borderColor = c.outline,
+            containerColor = c.surface,
+            testTag = "${testTagPrefix}_billed",
+            modifier = Modifier.weight(1f),
+        )
+        CompactMoneySummaryCard(
+            label = "Received",
+            amountText = HisabCalculator.formatInr(received),
+            valueColor = c.success,
+            borderColor = c.success.copy(alpha = 0.45f),
+            containerColor = c.success.copy(alpha = if (c.isDark) 0.14f else 0.07f),
+            testTag = "${testTagPrefix}_received",
+            modifier = Modifier.weight(1f),
+        )
+        CompactMoneySummaryCard(
+            label = "Pending",
+            amountText = HisabCalculator.formatSignedInr(pending),
+            valueColor = pendingColor,
+            borderColor = if (pending > 0.005) c.danger.copy(alpha = 0.55f) else c.outline,
+            containerColor = if (pending > 0.005) c.danger.copy(alpha = if (c.isDark) 0.14f else 0.07f) else c.surface,
+            testTag = "${testTagPrefix}_pending",
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun CompactMoneySummaryCard(
+    label: String,
+    amountText: String,
+    valueColor: Color,
+    borderColor: Color,
+    containerColor: Color,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalAppColors.current
+    Surface(
+        modifier = modifier
+            .height(72.dp)
+            .testTag(testTag),
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = c.mutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = amountText,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFamily = MonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

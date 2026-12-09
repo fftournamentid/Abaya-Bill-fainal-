@@ -16,13 +16,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WorkerWorkEntryEntity::class,
         WorkerPaymentEntity::class,
         PieceRateMemoryEntity::class,
+        PerformanceEntryEntity::class,
+        NotificationEntity::class,
     ],
-    version = 2,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun customerDao(): CustomerDao
     abstract fun workerDao(): WorkerDao
+    abstract fun performanceDao(): PerformanceDao
+    abstract fun notificationDao(): NotificationDao
     abstract fun restoreDao(): RestoreDao
 
     companion object {
@@ -152,6 +156,61 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Safe non-destructive migration from v2 to v3 adding performance_entries table
+         * while preserving all existing customers, invoices, ledger entries, and workers.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `performance_entries` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `design` TEXT NOT NULL,
+                        `pieces` REAL NOT NULL,
+                        `dateIso` TEXT NOT NULL,
+                        `dateMillis` INTEGER NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_performance_entries_type` ON `performance_entries` (`type`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_performance_entries_dateMillis` ON `performance_entries` (`dateMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_performance_entries_dateIso` ON `performance_entries` (`dateIso`)")
+            }
+        }
+
+        /**
+         * Safe non-destructive migration from v3 to v4 adding local-only notifications table
+         * while preserving all existing customers, invoices, ledger entries, workers, and performance data.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notifications` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `severity` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `message` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `read` INTEGER NOT NULL,
+                        `targetRoute` TEXT NOT NULL,
+                        `dedupeKey` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_notifications_dedupeKey` ON `notifications` (`dedupeKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notifications_createdAt` ON `notifications` (`createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notifications_read` ON `notifications` (`read`)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -159,7 +218,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "abaya_bill.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

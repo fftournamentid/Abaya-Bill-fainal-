@@ -10,6 +10,8 @@ import com.example.data.local.CustomerEntity
 import com.example.data.local.CustomerEntryType
 import com.example.data.local.CustomerLedgerEntryEntity
 import com.example.data.local.HisabCalculator
+import com.example.data.local.PerformanceEntryEntity
+import com.example.data.local.PerformanceEntryType
 import com.example.data.local.PieceRateMemoryEntity
 import com.example.data.local.WorkerEntity
 import com.example.data.local.WorkerPaymentEntity
@@ -45,6 +47,7 @@ data class FullBackupSnapshot(
     val workerWorkEntries: List<WorkerWorkEntryEntity> = emptyList(),
     val workerPayments: List<WorkerPaymentEntity> = emptyList(),
     val pieceRates: List<PieceRateMemoryEntity> = emptyList(),
+    val performanceEntries: List<PerformanceEntryEntity> = emptyList(),
 )
 
 object BackupManager {
@@ -53,7 +56,7 @@ object BackupManager {
         val root = JSONObject().apply {
             put("app", "AbayaBill")
             put("version", s.version)
-            put("schemaVersion", 2)
+            put("schemaVersion", 3)
             put("exportedAtMillis", s.exportedAtMillis)
             put(
                 "counts",
@@ -65,6 +68,7 @@ object BackupManager {
                     put("workerWorkEntries", s.workerWorkEntries.size)
                     put("workerPayments", s.workerPayments.size)
                     put("pieceRates", s.pieceRates.size)
+                    put("performanceEntries", s.performanceEntries.size)
                 }
             )
             put("themeMode", s.themeMode.name)
@@ -219,6 +223,27 @@ object BackupManager {
                                 put("displayName", r.displayName)
                                 put("lastRate", r.lastRate)
                                 put("updatedAt", r.updatedAt)
+                            }
+                        )
+                    }
+                }
+            )
+            put(
+                "performanceEntries",
+                JSONArray().apply {
+                    s.performanceEntries.forEach { p ->
+                        put(
+                            JSONObject().apply {
+                                put("id", p.id)
+                                put("type", p.type)
+                                put("design", p.design)
+                                put("pieces", p.pieces)
+                                put("dateIso", p.dateIso)
+                                put("dateMillis", p.dateMillis)
+                                put("note", p.note)
+                                put("customerName", p.customerName)
+                                put("amount", p.amount)
+                                put("createdAt", p.createdAt)
                             }
                         )
                     }
@@ -411,6 +436,29 @@ object BackupManager {
             )
         }
 
+        val perfArr = root.optJSONArray("performanceEntries") ?: JSONArray()
+        val performanceEntries = List(perfArr.length()) { i ->
+            val o = perfArr.getJSONObject(i)
+            val dateIso = o.optString("dateIso", HisabCalculator.todayIso())
+            val rawType = o.optString("type", PerformanceEntryType.CUT)
+            val safeType = when (rawType) {
+                PerformanceEntryType.CUT, PerformanceEntryType.READY, PerformanceEntryType.SOLD -> rawType
+                else -> PerformanceEntryType.CUT
+            }
+            PerformanceEntryEntity(
+                id = o.optLong("id", 0L),
+                type = safeType,
+                design = o.optString("design", ""),
+                pieces = HisabCalculator.round2(o.optDouble("pieces", 0.0).coerceAtLeast(0.0)),
+                dateIso = dateIso,
+                dateMillis = o.optLong("dateMillis", HisabCalculator.isoToMillis(dateIso)),
+                note = o.optString("note", ""),
+                customerName = o.optString("customerName", ""),
+                amount = HisabCalculator.round2(o.optDouble("amount", 0.0).coerceAtLeast(0.0)),
+                createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+            )
+        }
+
         val maxInvNo = invoices.mapNotNull { HisabCalculator.extractNumericSuffix(it.invoiceNo) }.maxOrNull() ?: 0
         val nextNo = maxOf(root.optInt("no", 1), maxInvNo + 1)
 
@@ -435,6 +483,7 @@ object BackupManager {
             workerWorkEntries = workEntries,
             workerPayments = workerPayments,
             pieceRates = pieceRates,
+            performanceEntries = performanceEntries,
         )
     }
 
@@ -499,6 +548,7 @@ object BackupManager {
             workerWorkEntries = repo.getAllWorkerWorkEntriesOnce(),
             workerPayments = repo.getAllWorkerPaymentsOnce(),
             pieceRates = repo.getAllPieceRatesOnce(),
+            performanceEntries = repo.getAllPerformanceEntriesOnce(),
         )
         return toJson(snap)
     }

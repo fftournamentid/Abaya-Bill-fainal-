@@ -12,6 +12,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.example.data.local.AppDatabase
+import com.example.data.local.NotificationPolicy
 import com.example.data.prefs.AppPreferences
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -55,7 +57,17 @@ class DailyBackupWorker(
                 dateIso = todayIso,
                 jsonText = json,
             )
-            prefs.recordBackupSuccess(timestampMillis = System.currentTimeMillis(), fileName = written.fileName)
+            val completedAt = System.currentTimeMillis()
+            prefs.recordBackupSuccess(timestampMillis = completedAt, fileName = written.fileName)
+            runCatching {
+                val dao = AppDatabase.getInstance(applicationContext).notificationDao()
+                dao.insertIfAbsentAndPrune(
+                    item = NotificationPolicy.buildBackupCompleted(completedAt, written.fileName),
+                    cutoffMillis = NotificationPolicy.retentionCutoffMillis(completedAt),
+                    maxCount = NotificationPolicy.MAX_NOTIFICATIONS,
+                    updateTextIfExists = true,
+                )
+            }
             Result.success(
                 workDataOf(
                     KEY_FILE_NAME to written.fileName,
@@ -74,7 +86,17 @@ class DailyBackupWorker(
     }
 
     private suspend fun markFailedAndNotify(prefs: AppPreferences, reason: String) {
+        val now = System.currentTimeMillis()
         runCatching { prefs.recordBackupFailure(reason) }
+        runCatching {
+            val dao = AppDatabase.getInstance(applicationContext).notificationDao()
+            dao.insertIfAbsentAndPrune(
+                item = NotificationPolicy.buildBackupFailed(now),
+                cutoffMillis = NotificationPolicy.retentionCutoffMillis(now),
+                maxCount = NotificationPolicy.MAX_NOTIFICATIONS,
+                updateTextIfExists = false,
+            )
+        }
         ReminderHelper.notifyLocal(
             context = applicationContext,
             title = "Abaya Bill",

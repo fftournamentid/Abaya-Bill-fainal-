@@ -4,6 +4,9 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.BillingInvoiceEntity
 import com.example.data.local.CustomerEntity
 import com.example.data.local.CustomerLedgerEntryEntity
+import com.example.data.local.NotificationEntity
+import com.example.data.local.NotificationPolicy
+import com.example.data.local.PerformanceEntryEntity
 import com.example.data.local.PieceRateMemoryEntity
 import com.example.data.local.WorkerEntity
 import com.example.data.local.WorkerPaymentEntity
@@ -22,6 +25,8 @@ class AppRepository(
 ) {
     private val customerDao = db.customerDao()
     private val workerDao = db.workerDao()
+    private val performanceDao = db.performanceDao()
+    private val notificationDao = db.notificationDao()
     private val restoreDao = db.restoreDao()
 
     val settings: Flow<AppSettings> = prefs.settingsFlow
@@ -36,6 +41,13 @@ class AppRepository(
     val workerWorkEntries: Flow<List<WorkerWorkEntryEntity>> = workerDao.observeAllWorkEntries()
     val workerPayments: Flow<List<WorkerPaymentEntity>> = workerDao.observeAllWorkerPayments()
     val pieceRates: Flow<List<PieceRateMemoryEntity>> = workerDao.observePieceRates()
+
+    // Factory Performance (Cutting / Ready / Sold locally)
+    val performanceEntries: Flow<List<PerformanceEntryEntity>> = performanceDao.observeAll()
+
+    // In-App Notifications (local only, excluded from backup files)
+    val notifications: Flow<List<NotificationEntity>> = notificationDao.observeAll()
+    val unreadNotificationCount: Flow<Int> = notificationDao.observeUnreadCount()
 
     // Settings
     suspend fun getSettingsSnapshot(): AppSettings = prefs.getSnapshot()
@@ -94,6 +106,39 @@ class AppRepository(
     suspend fun saveWorkerPayment(payment: WorkerPaymentEntity): Long = workerDao.upsertWorkerPayment(payment)
     suspend fun deleteWorkerPayment(id: Long) = workerDao.deleteWorkerPayment(id)
 
+    // Factory Performance CRUD
+    suspend fun savePerformanceEntry(entry: PerformanceEntryEntity): Long = performanceDao.upsert(entry)
+    suspend fun deletePerformanceEntry(id: Long) = performanceDao.deleteById(id)
+
+    // Notifications CRUD & Pruning (keep latest 100, delete older than 30 days)
+    suspend fun recordNotification(
+        item: NotificationEntity,
+        updateTextIfExists: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        notificationDao.insertIfAbsentAndPrune(
+            item = item,
+            cutoffMillis = NotificationPolicy.retentionCutoffMillis(nowMillis),
+            maxCount = NotificationPolicy.MAX_NOTIFICATIONS,
+            updateTextIfExists = updateTextIfExists,
+        )
+    }
+
+    suspend fun markNotificationsRead(ids: List<Long>) {
+        if (ids.isNotEmpty()) notificationDao.markReadByIds(ids)
+    }
+
+    suspend fun markAllNotificationsRead() = notificationDao.markAllRead()
+
+    suspend fun deleteNotification(id: Long) = notificationDao.deleteById(id)
+
+    suspend fun pruneNotifications(nowMillis: Long = System.currentTimeMillis()) {
+        notificationDao.prune(
+            cutoffMillis = NotificationPolicy.retentionCutoffMillis(nowMillis),
+            maxCount = NotificationPolicy.MAX_NOTIFICATIONS,
+        )
+    }
+
     // Snapshot & Atomic Restore
     suspend fun getAllCustomersOnce(): List<CustomerEntity> = customerDao.getAllCustomersOnce()
     suspend fun getAllCustomerLedgerEntriesOnce(): List<CustomerLedgerEntryEntity> = customerDao.getAllLedgerEntriesOnce()
@@ -102,6 +147,7 @@ class AppRepository(
     suspend fun getAllWorkerWorkEntriesOnce(): List<WorkerWorkEntryEntity> = workerDao.getAllWorkEntriesOnce()
     suspend fun getAllWorkerPaymentsOnce(): List<WorkerPaymentEntity> = workerDao.getAllWorkerPaymentsOnce()
     suspend fun getAllPieceRatesOnce(): List<PieceRateMemoryEntity> = workerDao.getAllPieceRatesOnce()
+    suspend fun getAllPerformanceEntriesOnce(): List<PerformanceEntryEntity> = performanceDao.getAllOnce()
 
     suspend fun atomicRestoreAll(
         customers: List<CustomerEntity>,
@@ -111,6 +157,7 @@ class AppRepository(
         workEntries: List<WorkerWorkEntryEntity>,
         workerPayments: List<WorkerPaymentEntity>,
         pieceRates: List<PieceRateMemoryEntity>,
+        performanceEntries: List<PerformanceEntryEntity> = emptyList(),
     ) {
         restoreDao.atomicReplaceAll(
             customers = customers,
@@ -120,6 +167,7 @@ class AppRepository(
             workEntries = workEntries,
             workerPayments = workerPayments,
             pieceRates = pieceRates,
+            performanceEntries = performanceEntries,
         )
     }
 }

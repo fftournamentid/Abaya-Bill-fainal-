@@ -18,6 +18,12 @@ import com.example.data.local.CustomerTimelineRow
 import com.example.data.local.CustomersTotals
 import com.example.data.local.HisabCalculator
 import com.example.data.local.InvoiceLineItem
+import com.example.data.local.NotificationEntity
+import com.example.data.local.NotificationPolicy
+import com.example.data.local.PerformanceCalculator
+import com.example.data.local.PerformanceDateFilter
+import com.example.data.local.PerformanceEntryEntity
+import com.example.data.local.PerformanceEntryType
 import com.example.data.local.PieceRateMemoryEntity
 import com.example.data.local.WorkerEntity
 import com.example.data.local.WorkerPaymentEntity
@@ -86,12 +92,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _showDailyPopup = MutableStateFlow(false)
     val showDailyPopup: StateFlow<Boolean> = _showDailyPopup.asStateFlow()
 
+    private val dismissedNotificationKeys = mutableSetOf<String>()
+
     init {
         viewModelScope.launch {
             val loaded = repository.settings.first()
             _settingsLoaded.value = true
             if (BackupPolicy.needsDailyPopupToday(loaded.lastBackupMillis)) {
                 _showDailyPopup.value = true
+            }
+            repository.pruneNotifications()
+        }
+    }
+
+    private data class QuadNotificationInput(
+        val settings: AppSettings,
+        val customerSummaries: List<CustomerSummary>,
+        val performanceEntries: List<PerformanceEntryEntity>,
+        val invoices: List<BillingInvoiceEntity>,
+    )
+
+    private suspend fun syncDerivedNotifications(
+        cfg: AppSettings,
+        summaries: List<CustomerSummary>,
+        perfEntries: List<PerformanceEntryEntity>,
+        allInvoices: List<BillingInvoiceEntity>,
+    ) {
+        val now = System.currentTimeMillis()
+        suspend fun emitIfNotDismissed(item: NotificationEntity, updateTextIfExists: Boolean = false) {
+            if (item.dedupeKey in dismissedNotificationKeys) return
+            repository.recordNotification(item, updateTextIfExists = updateTextIfExists, nowMillis = now)
+        }
+
+        // 1. Backup completed today (covers upgrades/already-backed-up state) or needs attention or >=2 days overdue
+        if (cfg.lastBackupMillis > 0L) {
+            val days = BackupPolicy.calendarDaysSince(cfg.lastBackupMillis, now)
+            if (days == 0) {
+                emitIfNotDismissed(
+                    NotificationPolicy.buildBackupCompleted(
+                        timestampMillis = cfg.lastBackupMillis,
+                        fileName = cfg.drive.lastBackupFileName,
+                    ),
+                    updateTextIfExists = false,
+                )
+            } else if (days >= 2) {
+                NotificationPolicy.buildNoRecentBackup(days, now)?.let { emitIfNotDismissed(it) }
+            }
+        }
+        if (cfg.drive.needsAttention) {
+            emitIfNotDismissed(NotificationPolicy.buildBackupFailed(now))
+        }
+
+        // 2. Customer payment reminders (reuses existing customer Alerts logic)
+        for (s in summaries) {
+            if (HisabCalculator.isCustomerAlertOverdue(s, cfg.alertDaysThreshold, now)) {
+                emitIfNotDismissed(NotificationPolicy.buildCustomerReminder(s, now))
+            }
+        }
+
+        // 3. Stock warnings for designs where sold > made
+        if (perfEntries.isNotEmpty() || allInvoices.isNotEmpty()) {
+            val report = PerformanceCalculator.calculateReport(
+                entries = perfEntries,
+                invoices = allInvoices,
+                filter = PerformanceDateFilter.ALL,
+            )
+            for (row in report.byDesign) {
+                if (row.isNegativeStock) {
+                    emitIfNotDismissed(NotificationPolicy.buildStockWarning(row, now))
+                }
             }
         }
     }
@@ -222,6 +291,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList(),
     )
+
+    // ---- Factory Performance (Cutting / Ready / Sold locally) ----
+    val performanceEntries: StateFlow<List<PerformanceEntryEntity>> = repository.performanceEntries.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList(),
+    )
+
+    val performanceDesignSuggestions: StateFlow<List<String>> = combine(
+        repository.performanceEntries,
+        repository.invoices,
+    ) { perfList, invList ->
+        PerformanceCalculator.collectDesignSuggestions(perfList, invList)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList(),
+    )
+
+    // ---- In-App Notifications ----
+    val notifications: StateFlow<List<NotificationEntity>> = repository.notifications.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList(),
+    )
+
+    val unreadNotificationCount: StateFlow<Int> = repository.unreadNotificationCount.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = 0,
+    )
+
+    init {
+        viewModelScope.launch {
+            combine(
+                repository.settings,
+                customerSummaries,
+                repository.performanceEntries,
+                repository.invoices,
+            ) { cfg, custList, perfList, invList ->
+                QuadNotificationInput(cfg, custList, perfList, invList)
+            }.collect { input ->
+                syncDerivedNotifications(
+                    cfg = input.settings,
+                    summaries = input.customerSummaries,
+                    perfEntries = input.performanceEntries,
+                    allInvoices = input.invoices,
+                )
+            }
+        }
+    }
+
+    fun markNotificationsRead(ids: List<Long>) = viewModelScope.launch {
+        repository.markNotificationsRead(ids)
+    }
+
+    fun markAllNotificationsRead() = viewModelScope.launch {
+        repository.markAllNotificationsRead()
+    }
+
+    fun deleteNotification(item: NotificationEntity) = viewModelScope.launch {
+        dismissedNotificationKeys.add(item.dedupeKey)
+        repository.deleteNotification(item.id)
+    }
 
     // ---- UI Transient States ----
     private val _pdfExportState = MutableStateFlow(PdfExportUiState.IDLE)
@@ -635,6 +768,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Factory Performance CRUD ----
+    fun savePerformanceEntry(
+        id: Long = 0L,
+        type: String,
+        design: String,
+        pieces: Double,
+        dateIso: String,
+        note: String,
+        customerName: String = "",
+        amount: Double = 0.0,
+        createdAt: Long = System.currentTimeMillis(),
+        onSaved: () -> Unit = {},
+    ) = viewModelScope.launch {
+        val cleanDesign = design.trim()
+        val cleanPieces = HisabCalculator.round2(pieces)
+        if (cleanDesign.isBlank()) {
+            toast("Enter design / piece name")
+            return@launch
+        }
+        if (cleanPieces <= 0.0) {
+            toast("Enter pieces greater than 0")
+            return@launch
+        }
+        val cleanDate = dateIso.ifBlank { HisabCalculator.todayIso() }
+        val entry = PerformanceEntryEntity(
+            id = id,
+            type = type,
+            design = cleanDesign,
+            pieces = cleanPieces,
+            dateIso = cleanDate,
+            dateMillis = HisabCalculator.isoToMillis(cleanDate),
+            note = note.trim(),
+            customerName = if (type == PerformanceEntryType.SOLD) customerName.trim() else "",
+            amount = if (type == PerformanceEntryType.SOLD) HisabCalculator.round2(amount.coerceAtLeast(0.0)) else 0.0,
+            createdAt = createdAt,
+        )
+        repository.savePerformanceEntry(entry)
+        val allEntries = repository.getAllPerformanceEntriesOnce()
+        val allInvoices = repository.getAllInvoicesOnce()
+        val stockAfter = PerformanceCalculator.designInStockAllTime(cleanDesign, allEntries, allInvoices)
+        val typeLabel = when (type) {
+            PerformanceEntryType.CUT -> "Cutting"
+            PerformanceEntryType.READY -> "Ready"
+            else -> "Sold locally"
+        }
+        val baseMsg = if (id == 0L) {
+            "$typeLabel saved (${HisabCalculator.formatQty(cleanPieces)} pcs)"
+        } else {
+            "$typeLabel updated"
+        }
+        if (stockAfter < -0.005) {
+            toast("$baseMsg • Stock is negative, check entries")
+        } else {
+            toast(baseMsg)
+        }
+        onSaved()
+    }
+
+    fun deletePerformanceEntry(id: Long) = viewModelScope.launch {
+        repository.deletePerformanceEntry(id)
+        toast("Performance entry deleted")
+    }
+
     // ---- Local & Google Drive Backup / Atomic Restore ----
     private suspend fun buildSnapshotJson(): String {
         val cfg = repository.getSettingsSnapshot()
@@ -657,6 +853,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             workerWorkEntries = repository.getAllWorkerWorkEntriesOnce(),
             workerPayments = repository.getAllWorkerPaymentsOnce(),
             pieceRates = repository.getAllPieceRatesOnce(),
+            performanceEntries = repository.getAllPerformanceEntriesOnce(),
         )
         return BackupManager.toJson(snap)
     }
@@ -741,15 +938,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _driveBusy.value = false
         result.onSuccess { written ->
-            repository.recordBackupSuccess(System.currentTimeMillis(), written.fileName)
+            val now = System.currentTimeMillis()
+            repository.recordBackupSuccess(now, written.fileName)
+            val note = NotificationPolicy.buildBackupCompleted(now, written.fileName)
+            dismissedNotificationKeys.remove(note.dedupeKey)
+            repository.recordNotification(note, updateTextIfExists = true, nowMillis = now)
             _backupDoneTick.value = true
             toast("Backed up: ${BackupPolicy.displayFileNameWithoutExt(written.fileName)}")
             delay(850L)
             _backupDoneTick.value = false
             onFinished(true)
         }.onFailure { err ->
+            val now = System.currentTimeMillis()
             val reason = err.localizedMessage ?: "Could not write to Drive folder"
             repository.recordBackupFailure(reason)
+            val note = NotificationPolicy.buildBackupFailed(now)
+            dismissedNotificationKeys.remove(note.dedupeKey)
+            repository.recordNotification(note, updateTextIfExists = false, nowMillis = now)
             toast("Backup failed: $reason")
             onFinished(false)
         }
@@ -815,9 +1020,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _driveBusy.value = true
         val result = withContext(Dispatchers.IO) {
             runCatching {
+                val now = System.currentTimeMillis()
                 val json = BackupManager.buildFullSnapshotJson(appContext)
                 BackupManager.writeToUri(appContext, uri, json)
-                repository.recordBackupSuccess(System.currentTimeMillis(), fileName)
+                repository.recordBackupSuccess(now, fileName)
+                val note = NotificationPolicy.buildBackupCompleted(now, fileName)
+                dismissedNotificationKeys.remove(note.dedupeKey)
+                repository.recordNotification(note, updateTextIfExists = true, nowMillis = now)
             }
         }
         _driveBusy.value = false
@@ -825,6 +1034,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toast("Backed up: ${BackupPolicy.displayFileNameWithoutExt(fileName)}")
             onFinished(true)
         }.onFailure {
+            val now = System.currentTimeMillis()
+            val note = NotificationPolicy.buildBackupFailed(now)
+            dismissedNotificationKeys.remove(note.dedupeKey)
+            repository.recordNotification(note, updateTextIfExists = false, nowMillis = now)
             toast("Backup failed: ${it.localizedMessage ?: "error"}")
             onFinished(false)
         }
@@ -898,11 +1111,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val stamp = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date())
             val name = "abaya-bill-backup-$stamp.json"
             GoogleDriveBackupManager.uploadBackup(context, name, json)
-            repository.recordBackupSuccess(System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            repository.recordBackupSuccess(now, name)
+            val note = NotificationPolicy.buildBackupCompleted(now, name)
+            dismissedNotificationKeys.remove(note.dedupeKey)
+            repository.recordNotification(note, updateTextIfExists = true, nowMillis = now)
         }
         _driveBusy.value = false
         res.onSuccess { toast("Backed up to Google Drive ✓") }
             .onFailure {
+                val now = System.currentTimeMillis()
+                val note = NotificationPolicy.buildBackupFailed(now)
+                dismissedNotificationKeys.remove(note.dedupeKey)
+                repository.recordNotification(note, updateTextIfExists = false, nowMillis = now)
                 val msg = if (it.message == "NEEDS_RECONNECT") {
                     "Session expired — please tap Connect Google Drive again"
                 } else {
@@ -976,6 +1197,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     workEntries = snapshot.workerWorkEntries,
                     workerPayments = snapshot.workerPayments,
                     pieceRates = snapshot.pieceRates,
+                    performanceEntries = snapshot.performanceEntries,
                 )
                 repository.updateBusiness(snapshot.business)
                 repository.updateAppearance(snapshot.themeMode, snapshot.accent)

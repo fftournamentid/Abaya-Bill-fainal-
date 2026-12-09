@@ -150,3 +150,81 @@ data class PieceRateMemoryEntity(
     val lastRate: Double,
     val updatedAt: Long = System.currentTimeMillis(),
 )
+
+object PerformanceEntryType {
+    const val CUT = "CUT"
+    const val READY = "READY"
+    const val SOLD = "SOLD"
+}
+
+/**
+ * Factory daily performance tracking: Cutting, Ready (finished stock), and Sold locally (without invoice).
+ */
+@Entity(
+    tableName = "performance_entries",
+    indices = [Index("type"), Index("dateMillis"), Index("dateIso")],
+)
+data class PerformanceEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val type: String, // PerformanceEntryType.CUT, READY, or SOLD
+    val design: String,
+    val pieces: Double,
+    val dateIso: String,
+    val dateMillis: Long,
+    val note: String = "",
+    val customerName: String = "",
+    val amount: Double = 0.0,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+object NotificationType {
+    const val BACKUP_SUCCESS = "BACKUP_SUCCESS"
+    const val BACKUP_FAILED = "BACKUP_FAILED"
+    const val NO_RECENT_BACKUP = "NO_RECENT_BACKUP"
+    const val CUSTOMER_REMINDER = "CUSTOMER_REMINDER"
+    const val STOCK_WARNING = "STOCK_WARNING"
+}
+
+object NotificationSeverity {
+    const val SUCCESS = "SUCCESS"
+    const val WARNING = "WARNING"
+    const val ERROR = "ERROR"
+}
+
+object NotificationTargetRoute {
+    const val SETTINGS_BACKUP = "settings_backup"
+    const val MY_PERFORMANCE = "my_performance"
+    const val CUSTOMER_PREFIX = "customer:"
+
+    fun customer(customerId: Long): String = "$CUSTOMER_PREFIX$customerId"
+
+    fun parseCustomerId(route: String): Long? =
+        route.takeIf { it.startsWith(CUSTOMER_PREFIX) }
+            ?.removePrefix(CUSTOMER_PREFIX)
+            ?.toLongOrNull()
+}
+
+/**
+ * Local-only in-app notifications table (intentionally excluded from JSON backups).
+ * Unique dedupeKey prevents duplicate notifications for the same event and day.
+ */
+@Entity(
+    tableName = "notifications",
+    indices = [
+        Index(value = ["dedupeKey"], unique = true),
+        Index(value = ["createdAt"]),
+        Index(value = ["read"]),
+    ],
+)
+data class NotificationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val type: String,
+    val severity: String,
+    val title: String,
+    val message: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val read: Boolean = false,
+    val targetRoute: String = "",
+    val dedupeKey: String,
+)
+

@@ -64,7 +64,6 @@ import com.example.ui.components.AppChoiceChip
 import com.example.ui.components.ConfirmDialog
 import com.example.ui.components.EmptyPanel
 import com.example.ui.components.FlatSearchBar
-import com.example.ui.screens.hisab.UpiQrScreen
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.PartyAvatarColors

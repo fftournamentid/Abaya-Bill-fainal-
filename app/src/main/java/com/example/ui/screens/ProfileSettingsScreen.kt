@@ -1,10 +1,16 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.app.Activity
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,15 +33,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,6 +74,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.data.local.HisabCalculator
@@ -76,8 +90,10 @@ import com.example.ui.components.FlatCard
 import com.example.ui.theme.AppAccent
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.LocalAppColors
+import com.example.util.BackupPolicy
 import com.example.util.DriveBackupFile
 import com.example.util.ReminderHelper
+import com.example.util.SafBackupFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -90,13 +106,20 @@ fun ProfileSettingsScreen(
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val driveBusy by viewModel.driveBusy.collectAsStateWithLifecycle()
+    val backupDoneTick by viewModel.backupDoneTick.collectAsStateWithLifecycle()
     val driveBackups by viewModel.driveBackups.collectAsStateWithLifecycle()
+    val safBackups by viewModel.safBackups.collectAsStateWithLifecycle()
+    val testBackupResult by viewModel.testBackupResult.collectAsStateWithLifecycle()
 
     // Edit toggles — nothing is directly editable until the user taps the pencil icon
     var editBusiness by remember { mutableStateOf(false) }
     var bizName by remember(settings.business.name, editBusiness) { mutableStateOf(settings.business.name) }
     var bizAddress by remember(settings.business.address, editBusiness) { mutableStateOf(settings.business.address) }
     var bizPhone by remember(settings.business.phone, editBusiness) { mutableStateOf(settings.business.phone) }
+
+    var editBackup by remember { mutableStateOf(false) }
+    var draftBackupHour by remember(settings.drive.backupHour, editBackup) { mutableIntStateOf(settings.drive.backupHour) }
+    var draftBackupMinute by remember(settings.drive.backupMinute, editBackup) { mutableIntStateOf(settings.drive.backupMinute) }
 
     var editAppearance by remember { mutableStateOf(false) }
     var draftThemeMode by remember(settings.themeMode, editAppearance) { mutableStateOf(settings.themeMode) }
@@ -107,15 +130,41 @@ fun ProfileSettingsScreen(
     var draftColorId by remember(settings.defaultColorId, editInvoiceDefaults) { mutableStateOf(settings.defaultColorId) }
     var draftPrefix by remember(settings.invoicePrefix, editInvoiceDefaults) { mutableStateOf(settings.invoicePrefix) }
 
-    val driveConsentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result ->
-        viewModel.handleDriveConsentResult(context, result.resultCode, result.data)
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = {},
+    )
+
+    fun ensureNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
+
+    val openFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+        onResult = { treeUri ->
+            if (treeUri != null) {
+                ensureNotificationPermissionIfNeeded()
+                viewModel.connectBackupFolder(treeUri)
+            }
+        },
+    )
 
     val saveFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
-        onResult = { uri -> uri?.let { viewModel.exportBackupToUri(it) } },
+        onResult = { uri ->
+            uri?.let {
+                val fileName = BackupPolicy.fileNameForDate(BackupPolicy.localDateIso(System.currentTimeMillis()))
+                viewModel.exportBackupToUri(it, fileName)
+            }
+        },
     )
 
     val restoreFileLauncher = rememberLauncherForActivityResult(
@@ -204,100 +253,218 @@ fun ProfileSettingsScreen(
             }
         }
 
-        // 3. Backup (One-tap Google Drive + Weekly auto backup + Local File Fallback)
+        // 3. Backup (SAF Drive Folder + Automatic Nightly Backup + Local Fallback — Read-only + Pencil Edit)
         item {
+            val folderConnected = settings.drive.folderUri.isNotBlank()
+            val folderLabel = settings.drive.folderDisplayName.ifBlank { "Google Drive folder" }
+            val scheduledTimeLabel = BackupPolicy.formatTime12Hour(
+                settings.drive.backupHour,
+                settings.drive.backupMinute,
+            )
+            val nextBackupLabel = if (folderConnected && settings.drive.autoNightlyEnabled) {
+                BackupPolicy.formatNextBackupLabel(
+                    settings.drive.backupHour,
+                    settings.drive.backupMinute,
+                )
+            } else {
+                "Paused"
+            }
+            val lastBackupLabel = if (settings.lastBackupMillis > 0L) {
+                val dt = BackupPolicy.formatFullDateTime(settings.lastBackupMillis)
+                val filePart = settings.drive.lastBackupFileName.ifBlank { "" }
+                if (filePart.isNotBlank()) "$dt\n$filePart" else dt
+            } else {
+                "Never"
+            }
+
             FlatCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Backup & Restore",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = c.onSurface,
-                    )
-                    if (driveBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = c.primary,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Backup",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = c.onSurface,
                         )
+                        if (driveBusy) {
+                            Spacer(Modifier.width(8.dp))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = c.primary,
+                            )
+                        } else if (backupDoneTick) {
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Backed up",
+                                tint = c.success,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    if (!editBackup) {
+                        IconButton(
+                            onClick = { editBackup = true },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("settings_edit_backup"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit Backup settings",
+                                tint = c.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
-                val lastBackupLabel = if (settings.lastBackupMillis > 0L) {
-                    SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(settings.lastBackupMillis))
-                } else {
-                    "Never backed up"
-                }
-
-                if (!settings.drive.connected) {
-                    Text(
-                        text = "Back up your customers, invoices, and workers safely to your own Google Drive.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.mutedText,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    ReadOnlyInfoRow("Last backup", lastBackupLabel)
-                    Spacer(Modifier.height(10.dp))
-                    AppPrimaryButton(
-                        text = "Connect Google Drive",
-                        enabled = !driveBusy,
-                        leadingIcon = Icons.Rounded.CloudUpload,
-                        onClick = {
-                            val act = context.findActivity()
-                            if (act != null) {
-                                viewModel.connectGoogleDrive(act) { sender ->
-                                    driveConsentLauncher.launch(IntentSenderRequest.Builder(sender).build())
-                                }
-                            }
-                        },
+                // Needs attention pill if the last automatic or manual folder backup failed
+                if (settings.drive.needsAttention) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = c.danger.copy(alpha = if (c.isDark) 0.18f else 0.10f),
+                        border = BorderStroke(1.dp, c.danger.copy(alpha = 0.6f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("settings_connect_drive_button"),
-                    )
-                } else {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = c.background,
-                        border = BorderStroke(1.dp, c.outline),
+                            .testTag("settings_backup_needs_attention"),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CloudDone,
-                                contentDescription = "Connected",
-                                tint = c.success,
-                                modifier = Modifier.size(22.dp),
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = "Needs attention",
+                                tint = c.danger,
+                                modifier = Modifier.size(18.dp),
                             )
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = settings.drive.email.ifBlank { "Google Drive Connected" },
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = c.onBackground,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    text = "Needs attention",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = c.danger,
                                 )
-                                Text(
-                                    text = "Last backup: $lastBackupLabel",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = c.mutedText,
-                                )
-                            }
-                            TextButton(onClick = { viewModel.disconnectGoogleDrive() }) {
-                                Text("Disconnect", color = c.danger, style = MaterialTheme.typography.labelMedium)
+                                if (settings.drive.lastFailureMessage.isNotBlank()) {
+                                    Text(
+                                        text = settings.drive.lastFailureMessage,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = c.onSurface,
+                                    )
+                                }
                             }
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                if (!editBackup) {
+                    // Read-only Drive folder status box
+                    if (!folderConnected) {
+                        Text(
+                            text = "Connect a Google Drive folder once so Abaya Bill can back up your bills automatically every night.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.mutedText,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        AppPrimaryButton(
+                            text = "Connect Drive folder",
+                            enabled = !driveBusy,
+                            leadingIcon = Icons.Rounded.Folder,
+                            onClick = { openFolderLauncher.launch(null) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_connect_drive_button"),
+                        )
+                    } else {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = c.background,
+                            border = BorderStroke(1.dp, c.outline),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDone,
+                                    contentDescription = "Folder connected",
+                                    tint = c.success,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = folderLabel,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = c.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "Drive folder connected",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = c.mutedText,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    // Automatic nightly backup switch
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Automatic nightly backup",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = c.onSurface,
+                            )
+                            Text(
+                                text = "Saves daily copy, keeps latest 30 days",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.mutedText,
+                            )
+                        }
+                        Switch(
+                            checked = settings.drive.autoNightlyEnabled && folderConnected,
+                            onCheckedChange = { wantOn ->
+                                if (wantOn && !folderConnected) {
+                                    openFolderLauncher.launch(null)
+                                } else {
+                                    if (wantOn) ensureNotificationPermissionIfNeeded()
+                                    viewModel.setAutoNightlyBackup(wantOn)
+                                }
+                            },
+                            modifier = Modifier.testTag("settings_auto_nightly_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = c.onPrimary,
+                                checkedTrackColor = c.primary,
+                            ),
+                        )
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    ReadOnlyInfoRow("Nightly backup time", scheduledTimeLabel)
+                    ReadOnlyInfoRow("Next backup", nextBackupLabel)
+                    ReadOnlyInfoRow("Last successful backup", lastBackupLabel)
 
                     Spacer(Modifier.height(10.dp))
                     Row(
@@ -308,13 +475,28 @@ fun ProfileSettingsScreen(
                             text = "Back up now",
                             enabled = !driveBusy,
                             leadingIcon = Icons.Rounded.CloudUpload,
-                            onClick = { viewModel.backupNowToDrive(context) },
+                            onClick = {
+                                if (folderConnected) {
+                                    viewModel.backupNowToConnectedFolder()
+                                } else {
+                                    val fileName = BackupPolicy.fileNameForDate(
+                                        BackupPolicy.localDateIso(System.currentTimeMillis())
+                                    )
+                                    saveFileLauncher.launch(fileName)
+                                }
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("settings_drive_backup_now"),
                         )
                         OutlinedButton(
-                            onClick = { viewModel.fetchDriveBackups(context) },
+                            onClick = {
+                                if (folderConnected) {
+                                    viewModel.fetchSafFolderBackups()
+                                } else {
+                                    restoreFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                }
+                            },
                             enabled = !driveBusy,
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, c.outline),
@@ -328,90 +510,246 @@ fun ProfileSettingsScreen(
                             Text("Restore", color = c.onSurface)
                         }
                     }
-                }
 
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Auto backup weekly",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = c.onSurface,
-                        )
-                        Text(
-                            text = "Uploads to Drive or reminds you every 7 days",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = c.mutedText,
-                        )
-                    }
-                    Switch(
-                        checked = settings.drive.autoBackupWeekly,
-                        onCheckedChange = { viewModel.setAutoBackupWeekly(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = c.onPrimary,
-                            checkedTrackColor = c.primary,
-                        ),
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = c.outline)
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Local file backup (offline fallback)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = c.mutedText,
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                    Spacer(Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = {
-                            saveFileLauncher.launch("abaya-bill-backup-${HisabCalculator.todayIso()}.json")
+                            ensureNotificationPermissionIfNeeded()
+                            viewModel.testAutomaticBackupNow()
                         },
+                        enabled = !driveBusy,
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, c.outline),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_save_file_button"),
+                            .fillMaxWidth()
+                            .testTag("settings_test_auto_backup_button"),
                     ) {
-                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.onSurface)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Save file", style = MaterialTheme.typography.labelMedium, color = c.onSurface, maxLines = 1)
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.primary)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Test automatic backup now",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = c.onSurface,
+                        )
                     }
-                    OutlinedButton(
-                        onClick = { viewModel.shareBackupFileFallback(context) },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, c.outline),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_share_file_button"),
+                    if (!testBackupResult.isNullOrBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = testBackupResult.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (testBackupResult.orEmpty().startsWith("Passed")) c.success else c.danger,
+                            modifier = Modifier.testTag("settings_test_backup_result"),
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = c.outline)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Manual file backup & restore",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.mutedText,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.onSurface)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Share", style = MaterialTheme.typography.labelMedium, color = c.onSurface, maxLines = 1)
+                        OutlinedButton(
+                            onClick = {
+                                val fileName = BackupPolicy.fileNameForDate(
+                                    BackupPolicy.localDateIso(System.currentTimeMillis())
+                                )
+                                saveFileLauncher.launch(fileName)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, c.outline),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_save_file_button"),
+                        ) {
+                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.onSurface)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Save file", style = MaterialTheme.typography.labelMedium, color = c.onSurface, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.shareBackupFileFallback(context) },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, c.outline),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_share_file_button"),
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.onSurface)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Share", style = MaterialTheme.typography.labelMedium, color = c.onSurface, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { restoreFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, c.outline),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_restore_file_button"),
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.onSurface)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Restore file", style = MaterialTheme.typography.labelMedium, color = c.onSurface, maxLines = 1)
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { restoreFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, c.outline),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_restore_file_button"),
-                    ) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.onSurface)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Restore", style = MaterialTheme.typography.labelMedium, color = c.onSurface, maxLines = 1)
+                } else {
+                    // Pencil Edit Mode: Change Drive folder & pick nightly backup time
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Connected Drive folder",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = c.mutedText,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(
+                                onClick = { openFolderLauncher.launch(null) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, c.outline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_change_folder_button"),
+                            ) {
+                                Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(18.dp), tint = c.primary)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (folderConnected) "Change folder" else "Connect Drive folder",
+                                    color = c.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (folderConnected) {
+                                TextButton(
+                                    onClick = { viewModel.disconnectBackupFolder() },
+                                    modifier = Modifier.testTag("settings_disconnect_folder_button"),
+                                ) {
+                                    Text("Disconnect", color = c.danger)
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Nightly backup time",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = c.mutedText,
+                        )
+                        Surface(
+                            onClick = {
+                                TimePickerDialog(
+                                    context,
+                                    { _, pickedHour, pickedMinute ->
+                                        draftBackupHour = pickedHour
+                                        draftBackupMinute = pickedMinute
+                                    },
+                                    draftBackupHour,
+                                    draftBackupMinute,
+                                    false,
+                                ).show()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = c.background,
+                            border = BorderStroke(1.dp, c.outline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_pick_backup_time"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Schedule,
+                                        contentDescription = "Backup time",
+                                        tint = c.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = BackupPolicy.formatTime12Hour(draftBackupHour, draftBackupMinute),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = c.onBackground,
+                                    )
+                                }
+                                Text(
+                                    text = "Change",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = c.primary,
+                                )
+                            }
+                        }
+
+                        EditActionRow(
+                            onCancel = { editBackup = false },
+                            onSave = {
+                                viewModel.updateBackupTime(draftBackupHour, draftBackupMinute)
+                                editBackup = false
+                            },
+                            saveTestTag = "settings_save_backup",
+                        )
                     }
+                }
+            }
+        }
+
+        // 3b. Battery reliability helper card for nightly backup
+        item {
+            FlatCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BatteryChargingFull,
+                        contentDescription = null,
+                        tint = c.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Make the nightly backup reliable",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = c.onSurface,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Some phones pause apps at night to save battery. Allow Abaya Bill to run unrestricted in the background so your nightly backup runs on time.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.mutedText,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { openBatteryOptimizationSettings(context) },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, c.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_battery_optimization_button"),
+                ) {
+                    Text(
+                        text = "Open battery settings",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.primary,
+                    )
                 }
             }
         }
@@ -642,6 +980,18 @@ fun ProfileSettingsScreen(
         }
     }
 
+    // Connected SAF Drive Folder Backup Picker Dialog
+    safBackups?.let { list ->
+        SafBackupsPickerDialog(
+            files = list,
+            onPick = { file ->
+                viewModel.dismissSafBackupsPicker()
+                viewModel.stageRestoreFromUri(file.documentUri)
+            },
+            onDismiss = { viewModel.dismissSafBackupsPicker() },
+        )
+    }
+
     // Google Drive Backup Picker Dialog (date + size)
     driveBackups?.let { list ->
         DriveBackupsPickerDialog(
@@ -801,6 +1151,81 @@ private fun formatFileSize(bytes: Long): String {
         bytes < 1024L -> "$bytes B"
         bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
         else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    }
+}
+
+@Composable
+private fun SafBackupsPickerDialog(
+    files: List<SafBackupFile>,
+    onPick: (SafBackupFile) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalAppColors.current
+    AppFormDialog(
+        title = "Choose Backup to Restore",
+        confirmText = "Close",
+        onConfirm = onDismiss,
+        onDismiss = onDismiss,
+    ) {
+        Text(
+            text = "Tap a backup file from your connected folder to review and restore it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = c.mutedText,
+        )
+        files.forEach { file ->
+            Surface(
+                onClick = { onPick(file) },
+                shape = RoundedCornerShape(12.dp),
+                color = c.background,
+                border = BorderStroke(1.dp, c.outline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, tint = c.primary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = file.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = c.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val modifiedLabel = if (file.lastModifiedMillis > 0L) {
+                            BackupPolicy.formatFullDateTime(file.lastModifiedMillis)
+                        } else {
+                            "Saved backup"
+                        }
+                        Text(
+                            text = "$modifiedLabel • ${formatFileSize(file.sizeBytes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.mutedText,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun openBatteryOptimizationSettings(context: Context) {
+    val primary = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val opened = runCatching { context.startActivity(primary); true }.getOrDefault(false)
+    if (!opened) {
+        val fallback = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null),
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(fallback) }
     }
 }
 

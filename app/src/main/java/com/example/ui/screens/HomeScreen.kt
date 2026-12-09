@@ -18,9 +18,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,6 +53,8 @@ import com.example.ui.components.SectionHeading
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MonoFontFamily
+import com.example.util.BackupPolicy
+import com.example.util.BackupStatusColor
 
 @Composable
 fun HomeScreen(
@@ -64,15 +72,23 @@ fun HomeScreen(
     val reducedMotion = LocalReducedMotion.current
 
     val totalSales = remember(invoices) { HisabCalculator.calculateTotalSales(invoices) }
+    val driveBusy by viewModel.driveBusy.collectAsStateWithLifecycle()
 
-    val backupOverdue = remember(settings.lastBackupMillis) {
-        val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
-        settings.lastBackupMillis == 0L || (System.currentTimeMillis() - settings.lastBackupMillis) > sevenDaysMs
+    val backupStatus = remember(settings.lastBackupMillis, settings.drive.needsAttention) {
+        BackupPolicy.evaluateBackupStatus(
+            lastBackupMillis = settings.lastBackupMillis,
+            needsAttention = settings.drive.needsAttention,
+        )
     }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
-        onResult = { uri -> uri?.let { viewModel.exportBackupToUri(it) } },
+        onResult = { uri ->
+            uri?.let {
+                val fileName = BackupPolicy.fileNameForDate(BackupPolicy.localDateIso(System.currentTimeMillis()))
+                viewModel.exportBackupToUri(it, fileName)
+            }
+        },
     )
 
     val c = LocalAppColors.current
@@ -125,35 +141,93 @@ fun HomeScreen(
             }
         }
 
-        // Weekly Backup Reminder Banner (when no backup in 7 days)
-        if (backupOverdue) {
+        // Small Flat Backup Status Chip (Green / Orange / Red) -> taps open Settings > Backup
+        item {
+            val chipColor = when (backupStatus.color) {
+                BackupStatusColor.GREEN -> c.success
+                BackupStatusColor.ORANGE -> c.primary
+                BackupStatusColor.RED -> c.danger
+            }
+            Surface(
+                onClick = onOpenSettingsTab,
+                shape = RoundedCornerShape(12.dp),
+                color = chipColor.copy(alpha = if (c.isDark) 0.16f else 0.10f),
+                border = BorderStroke(1.dp, chipColor.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_backup_status_chip"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .background(chipColor, CircleShape)
+                    )
+                    Text(
+                        text = backupStatus.chipText,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = chipColor,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.mutedText,
+                    )
+                }
+            }
+        }
+
+        // Red Warning Banner when last successful backup is 3 or more days old
+        if (backupStatus.showRedHomeBanner) {
             item {
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_backup_red_banner"),
                     shape = RoundedCornerShape(14.dp),
-                    color = c.surface,
-                    border = BorderStroke(1.dp, c.primary),
+                    color = c.danger.copy(alpha = if (c.isDark) 0.16f else 0.08f),
+                    border = BorderStroke(1.5.dp, c.danger),
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            text = if (settings.lastBackupMillis == 0L) {
-                                "No backup yet. Save a backup so you never lose your invoices, customers, or worker records."
-                            } else {
-                                "Your last backup is over 7 days old. Back up now to keep your business data safe."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = c.onSurface,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = "Backup risk",
+                                tint = c.danger,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = backupStatus.redBannerText,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = c.danger,
+                            )
+                        }
                         AppPrimaryButton(
-                            text = if (settings.drive.connected) "Back up to Google Drive" else "Back up now",
+                            text = if (driveBusy) "Backing up…" else "Back up now",
+                            enabled = !driveBusy,
+                            containerColor = c.danger,
+                            contentColor = c.onDanger,
                             onClick = {
-                                if (settings.drive.connected) {
-                                    viewModel.backupNowToDrive(context)
+                                if (settings.drive.folderUri.isNotBlank()) {
+                                    viewModel.backupNowToConnectedFolder()
                                 } else {
-                                    exportBackupLauncher.launch("abaya-bill-backup-${HisabCalculator.todayIso()}.json")
+                                    val todayName = BackupPolicy.fileNameForDate(BackupPolicy.localDateIso(System.currentTimeMillis()))
+                                    exportBackupLauncher.launch(todayName)
                                 }
                             },
                             modifier = Modifier

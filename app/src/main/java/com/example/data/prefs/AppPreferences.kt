@@ -28,6 +28,14 @@ data class DriveBackupState(
     val email: String = "",
     val connected: Boolean = false,
     val autoBackupWeekly: Boolean = true,
+    val folderUri: String = "",
+    val folderDisplayName: String = "",
+    val autoNightlyEnabled: Boolean = false,
+    val backupHour: Int = 23,
+    val backupMinute: Int = 30,
+    val lastBackupFileName: String = "",
+    val needsAttention: Boolean = false,
+    val lastFailureMessage: String = "",
 )
 
 data class UpiProfile(
@@ -67,6 +75,14 @@ class AppPreferences(private val context: Context) {
         val DRIVE_EMAIL = stringPreferencesKey("drive_email")
         val DRIVE_CONNECTED = booleanPreferencesKey("drive_connected")
         val AUTO_BACKUP_WEEKLY = booleanPreferencesKey("auto_backup_weekly")
+        val FOLDER_URI = stringPreferencesKey("saf_folder_uri")
+        val FOLDER_NAME = stringPreferencesKey("saf_folder_name")
+        val AUTO_NIGHTLY_ENABLED = booleanPreferencesKey("auto_nightly_enabled")
+        val BACKUP_HOUR = intPreferencesKey("nightly_backup_hour")
+        val BACKUP_MINUTE = intPreferencesKey("nightly_backup_minute")
+        val LAST_BACKUP_FILE_NAME = stringPreferencesKey("last_backup_file_name")
+        val BACKUP_NEEDS_ATTENTION = booleanPreferencesKey("backup_needs_attention")
+        val BACKUP_FAILURE_MSG = stringPreferencesKey("backup_failure_msg")
         val UPI_ID = stringPreferencesKey("upi_id")
         val UPI_PAYEE = stringPreferencesKey("upi_payee")
         val CUSTOM_CATEGORIES = stringSetPreferencesKey("hisab_custom_categories")
@@ -97,6 +113,14 @@ class AppPreferences(private val context: Context) {
                 email = p[Keys.DRIVE_EMAIL] ?: "",
                 connected = p[Keys.DRIVE_CONNECTED] ?: false,
                 autoBackupWeekly = p[Keys.AUTO_BACKUP_WEEKLY] ?: true,
+                folderUri = p[Keys.FOLDER_URI] ?: "",
+                folderDisplayName = p[Keys.FOLDER_NAME] ?: "",
+                autoNightlyEnabled = p[Keys.AUTO_NIGHTLY_ENABLED] ?: false,
+                backupHour = (p[Keys.BACKUP_HOUR] ?: 23).coerceIn(0, 23),
+                backupMinute = (p[Keys.BACKUP_MINUTE] ?: 30).coerceIn(0, 59),
+                lastBackupFileName = p[Keys.LAST_BACKUP_FILE_NAME] ?: "",
+                needsAttention = p[Keys.BACKUP_NEEDS_ATTENTION] ?: false,
+                lastFailureMessage = p[Keys.BACKUP_FAILURE_MSG] ?: "",
             ),
             upi = UpiProfile(
                 upiId = p[Keys.UPI_ID] ?: "",
@@ -160,8 +184,52 @@ class AppPreferences(private val context: Context) {
         context.abayaDataStore.edit { it[Keys.NEXT_INV_NO] = next.coerceAtLeast(1) }
     }
 
-    suspend fun recordBackupSuccess(timestampMillis: Long = System.currentTimeMillis()) {
-        context.abayaDataStore.edit { it[Keys.LAST_BACKUP] = timestampMillis }
+    suspend fun recordBackupSuccess(
+        timestampMillis: Long = System.currentTimeMillis(),
+        fileName: String = "",
+    ) {
+        context.abayaDataStore.edit {
+            it[Keys.LAST_BACKUP] = timestampMillis
+            if (fileName.isNotBlank()) it[Keys.LAST_BACKUP_FILE_NAME] = fileName.trim()
+            it[Keys.BACKUP_NEEDS_ATTENTION] = false
+            it[Keys.BACKUP_FAILURE_MSG] = ""
+        }
+    }
+
+    suspend fun recordBackupFailure(message: String) {
+        context.abayaDataStore.edit {
+            it[Keys.BACKUP_NEEDS_ATTENTION] = true
+            it[Keys.BACKUP_FAILURE_MSG] = message.trim()
+        }
+    }
+
+    suspend fun updateBackupFolder(uri: String, displayName: String, enableAutoNightly: Boolean = true) {
+        context.abayaDataStore.edit {
+            it[Keys.FOLDER_URI] = uri.trim()
+            it[Keys.FOLDER_NAME] = displayName.trim()
+            it[Keys.AUTO_NIGHTLY_ENABLED] = enableAutoNightly
+            it[Keys.BACKUP_NEEDS_ATTENTION] = false
+            it[Keys.BACKUP_FAILURE_MSG] = ""
+        }
+    }
+
+    suspend fun disconnectBackupFolder() {
+        context.abayaDataStore.edit {
+            it[Keys.FOLDER_URI] = ""
+            it[Keys.FOLDER_NAME] = ""
+            it[Keys.AUTO_NIGHTLY_ENABLED] = false
+        }
+    }
+
+    suspend fun setAutoNightlyEnabled(enabled: Boolean) {
+        context.abayaDataStore.edit { it[Keys.AUTO_NIGHTLY_ENABLED] = enabled }
+    }
+
+    suspend fun setBackupTime(hour: Int, minute: Int) {
+        context.abayaDataStore.edit {
+            it[Keys.BACKUP_HOUR] = hour.coerceIn(0, 23)
+            it[Keys.BACKUP_MINUTE] = minute.coerceIn(0, 59)
+        }
     }
 
     suspend fun updateDriveAccount(email: String, connected: Boolean) {

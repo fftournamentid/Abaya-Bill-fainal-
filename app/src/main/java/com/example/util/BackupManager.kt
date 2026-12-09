@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.example.data.local.AppDatabase
 import com.example.data.local.BillingInvoiceEntity
 import com.example.data.local.CustomerEntity
 import com.example.data.local.CustomerEntryType
@@ -13,8 +14,10 @@ import com.example.data.local.PieceRateMemoryEntity
 import com.example.data.local.WorkerEntity
 import com.example.data.local.WorkerPaymentEntity
 import com.example.data.local.WorkerWorkEntryEntity
+import com.example.data.prefs.AppPreferences
 import com.example.data.prefs.BusinessDetails
 import com.example.data.prefs.UpiProfile
+import com.example.data.repository.AppRepository
 import com.example.ui.theme.AppAccent
 import com.example.ui.theme.AppThemeMode
 import java.io.File
@@ -50,7 +53,20 @@ object BackupManager {
         val root = JSONObject().apply {
             put("app", "AbayaBill")
             put("version", s.version)
+            put("schemaVersion", 2)
             put("exportedAtMillis", s.exportedAtMillis)
+            put(
+                "counts",
+                JSONObject().apply {
+                    put("customers", s.customers.size)
+                    put("customerLedgerEntries", s.customerLedgerEntries.size)
+                    put("invoices", s.invoices.size)
+                    put("workers", s.workers.size)
+                    put("workerWorkEntries", s.workerWorkEntries.size)
+                    put("workerPayments", s.workerPayments.size)
+                    put("pieceRates", s.pieceRates.size)
+                }
+            )
             put("themeMode", s.themeMode.name)
             put("accent", s.accent.name)
             put("invoicePrefix", s.invoicePrefix)
@@ -453,5 +469,37 @@ object BackupManager {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Save Abaya Bill Backup").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /**
+     * Builds the complete JSON snapshot from Room + DataStore so both manual backups
+     * and the automatic nightly WorkManager worker always write identical full backups.
+     */
+    suspend fun buildFullSnapshotJson(context: Context): String {
+        val appCtx = context.applicationContext
+        val prefs = AppPreferences(appCtx)
+        val repo = AppRepository(AppDatabase.getInstance(appCtx), prefs)
+        val cfg = repo.getSettingsSnapshot()
+        val snap = FullBackupSnapshot(
+            business = cfg.business,
+            themeMode = cfg.themeMode,
+            accent = cfg.accent,
+            invoicePrefix = cfg.invoicePrefix,
+            nextInvoiceNo = cfg.nextInvoiceNo,
+            defaultDesignId = cfg.defaultDesignId,
+            defaultColorId = cfg.defaultColorId,
+            alertDaysThreshold = cfg.alertDaysThreshold,
+            upi = cfg.upi,
+            customCategories = cfg.customCategories,
+            customWorkerRoles = cfg.customWorkerRoles,
+            customers = repo.getAllCustomersOnce(),
+            customerLedgerEntries = repo.getAllCustomerLedgerEntriesOnce(),
+            invoices = repo.getAllInvoicesOnce(),
+            workers = repo.getAllWorkersOnce(),
+            workerWorkEntries = repo.getAllWorkerWorkEntriesOnce(),
+            workerPayments = repo.getAllWorkerPaymentsOnce(),
+            pieceRates = repo.getAllPieceRatesOnce(),
+        )
+        return toJson(snap)
     }
 }

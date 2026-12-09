@@ -34,11 +34,18 @@ import com.example.pdf.InvoiceCanvasRenderer
 import com.example.pdf.InvoiceRenderModel
 import com.example.ui.theme.AppAccent
 import com.example.ui.theme.AppThemeMode
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.example.util.BackupManager
+import com.example.util.BackupPolicy
+import com.example.util.DailyBackupScheduler
+import com.example.util.DailyBackupWorker
 import com.example.util.DriveAuthResult
 import com.example.util.DriveBackupFile
 import com.example.util.FullBackupSnapshot
 import com.example.util.GoogleDriveBackupManager
+import com.example.util.SafBackupFile
+import com.example.util.SafDriveFolderManager
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -52,6 +59,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,6 +79,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = AppSettings(),
     )
+
+    private val _settingsLoaded = MutableStateFlow(false)
+    val settingsLoaded: StateFlow<Boolean> = _settingsLoaded.asStateFlow()
+
+    private val _showDailyPopup = MutableStateFlow(false)
+    val showDailyPopup: StateFlow<Boolean> = _showDailyPopup.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val loaded = repository.settings.first()
+            _settingsLoaded.value = true
+            if (BackupPolicy.needsDailyPopupToday(loaded.lastBackupMillis)) {
+                _showDailyPopup.value = true
+            }
+        }
+    }
+
+    fun dismissDailyPopup() {
+        _showDailyPopup.value = false
+    }
 
     // ---- Unified Customers & Invoices ----
     val customers: StateFlow<List<CustomerEntity>> = repository.customers.stateIn(
@@ -201,6 +229,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _driveBusy = MutableStateFlow(false)
     val driveBusy: StateFlow<Boolean> = _driveBusy.asStateFlow()
+
+    private val _backupDoneTick = MutableStateFlow(false)
+    val backupDoneTick: StateFlow<Boolean> = _backupDoneTick.asStateFlow()
+
+    private val _safBackups = MutableStateFlow<List<SafBackupFile>?>(null)
+    val safBackups: StateFlow<List<SafBackupFile>?> = _safBackups.asStateFlow()
+
+    private val _testBackupResult = MutableStateFlow<String?>(null)
+    val testBackupResult: StateFlow<String?> = _testBackupResult.asStateFlow()
 
     private val _driveBackups = MutableStateFlow<List<DriveBackupFile>?>(null)
     val driveBackups: StateFlow<List<DriveBackupFile>?> = _driveBackups.asStateFlow()
@@ -624,23 +661,180 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return BackupManager.toJson(snap)
     }
 
-    fun exportBackupToUri(uri: Uri) = viewModelScope.launch {
+    // ---- SAF Persisted Drive Folder & Nightly Automatic Backup ----
+    fun connectBackupFolder(treeUri: Uri) = viewModelScope.launch {
+        val displayName = withContext(Dispatchers.IO) {
+            SafDriveFolderManager.persistFolderPermission(appContext, treeUri)
+        }
+        val cfg = repository.getSettingsSnapshot()
+        repository.updateBackupFolder(
+            uri = treeUri.toString(),
+            displayName = displayName,
+            enableAutoNightly = true,
+        )
+        DailyBackupScheduler.rescheduleNow(
+            context = appContext,
+            enabled = true,
+            hour = cfg.drive.backupHour,
+            minute = cfg.drive.backupMinute,
+        )
+        toast("Drive folder connected: $displayName")
+    }
+
+    fun disconnectBackupFolder() = viewModelScope.launch {
+        repository.disconnectBackupFolder()
+        DailyBackupScheduler.rescheduleNow(appContext, enabled = false, hour = 23, minute = 30)
+        toast("Drive folder disconnected")
+    }
+
+    fun setAutoNightlyBackup(enabled: Boolean) = viewModelScope.launch {
+        val cfg = repository.getSettingsSnapshot()
+        if (enabled && cfg.drive.folderUri.isBlank()) {
+            toast("Connect a Drive folder first")
+            return@launch
+        }
+        repository.setAutoNightlyEnabled(enabled)
+        DailyBackupScheduler.rescheduleNow(
+            context = appContext,
+            enabled = enabled,
+            hour = cfg.drive.backupHour,
+            minute = cfg.drive.backupMinute,
+        )
+        toast(if (enabled) "Automatic nightly backup ON" else "Automatic nightly backup OFF")
+    }
+
+    fun updateBackupTime(hour: Int, minute: Int) = viewModelScope.launch {
+        repository.setBackupTime(hour, minute)
+        val cfg = repository.getSettingsSnapshot()
+        if (cfg.drive.autoNightlyEnabled && cfg.drive.folderUri.isNotBlank()) {
+            DailyBackupScheduler.rescheduleNow(
+                context = appContext,
+                enabled = true,
+                hour = hour,
+                minute = minute,
+            )
+        }
+        toast("Nightly backup time set to ${BackupPolicy.formatTime12Hour(hour, minute)}")
+    }
+
+    fun backupNowToConnectedFolder(onFinished: (Boolean) -> Unit = {}) = viewModelScope.launch {
+        val cfg = repository.getSettingsSnapshot()
+        val folderUri = cfg.drive.folderUri.trim()
+        if (folderUri.isBlank()) {
+            toast("Connect a Drive folder first")
+            onFinished(false)
+            return@launch
+        }
+        _driveBusy.value = true
+        _backupDoneTick.value = false
+        val todayIso = BackupPolicy.localDateIso(System.currentTimeMillis())
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                val json = buildSnapshotJson()
-                BackupManager.writeToUri(appContext, uri, json)
-                repository.recordBackupSuccess(System.currentTimeMillis())
+                val json = BackupManager.buildFullSnapshotJson(appContext)
+                SafDriveFolderManager.writeDailyBackup(
+                    context = appContext,
+                    treeUriStr = folderUri,
+                    dateIso = todayIso,
+                    jsonText = json,
+                )
             }
         }
-        result.onSuccess { toast("Backup file saved ✓") }
-            .onFailure { toast("Backup failed: ${it.localizedMessage ?: "error"}") }
+        _driveBusy.value = false
+        result.onSuccess { written ->
+            repository.recordBackupSuccess(System.currentTimeMillis(), written.fileName)
+            _backupDoneTick.value = true
+            toast("Backed up: ${BackupPolicy.displayFileNameWithoutExt(written.fileName)}")
+            delay(850L)
+            _backupDoneTick.value = false
+            onFinished(true)
+        }.onFailure { err ->
+            val reason = err.localizedMessage ?: "Could not write to Drive folder"
+            repository.recordBackupFailure(reason)
+            toast("Backup failed: $reason")
+            onFinished(false)
+        }
+    }
+
+    fun fetchSafFolderBackups() = viewModelScope.launch {
+        val cfg = repository.getSettingsSnapshot()
+        val folderUri = cfg.drive.folderUri.trim()
+        if (folderUri.isBlank()) {
+            toast("Connect a Drive folder first")
+            return@launch
+        }
+        _driveBusy.value = true
+        val res = withContext(Dispatchers.IO) {
+            runCatching { SafDriveFolderManager.listBackupFiles(appContext, folderUri) }
+        }
+        _driveBusy.value = false
+        res.onSuccess { files ->
+            if (files.isEmpty()) {
+                toast("No backup files found in connected folder")
+            } else {
+                _safBackups.value = files
+            }
+        }.onFailure {
+            toast("Could not read backups from folder")
+        }
+    }
+
+    fun dismissSafBackupsPicker() {
+        _safBackups.value = null
+    }
+
+    fun testAutomaticBackupNow() = viewModelScope.launch {
+        _driveBusy.value = true
+        _testBackupResult.value = "Running automatic backup worker…"
+        val workId = DailyBackupScheduler.enqueueImmediateTest(appContext)
+        val finalInfo = WorkManager.getInstance(appContext)
+            .getWorkInfoByIdFlow(workId)
+            .first { info -> info != null && info.state.isFinished }
+        _driveBusy.value = false
+        when (finalInfo?.state) {
+            WorkInfo.State.SUCCEEDED -> {
+                val fileName = finalInfo.outputData.getString(DailyBackupWorker.KEY_FILE_NAME)
+                    ?: BackupPolicy.fileNameForDate(BackupPolicy.localDateIso(System.currentTimeMillis()))
+                val msg = "Backed up: ${BackupPolicy.displayFileNameWithoutExt(fileName)}"
+                _testBackupResult.value = "Passed — $msg"
+                toast(msg)
+            }
+            else -> {
+                val err = finalInfo?.outputData?.getString(DailyBackupWorker.KEY_ERROR)
+                    ?: "Backup failed. Check Drive folder connection."
+                _testBackupResult.value = "Failed — $err"
+                toast("Test backup failed: $err")
+            }
+        }
+    }
+
+    fun exportBackupToUri(
+        uri: Uri,
+        fileName: String = BackupPolicy.fileNameForDate(BackupPolicy.localDateIso(System.currentTimeMillis())),
+        onFinished: (Boolean) -> Unit = {},
+    ) = viewModelScope.launch {
+        _driveBusy.value = true
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val json = BackupManager.buildFullSnapshotJson(appContext)
+                BackupManager.writeToUri(appContext, uri, json)
+                repository.recordBackupSuccess(System.currentTimeMillis(), fileName)
+            }
+        }
+        _driveBusy.value = false
+        result.onSuccess {
+            toast("Backed up: ${BackupPolicy.displayFileNameWithoutExt(fileName)}")
+            onFinished(true)
+        }.onFailure {
+            toast("Backup failed: ${it.localizedMessage ?: "error"}")
+            onFinished(false)
+        }
     }
 
     fun shareBackupFileFallback(context: Context) = viewModelScope.launch {
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                val json = buildSnapshotJson()
-                val name = "abaya-bill-backup-${HisabCalculator.todayIso()}.json"
+                val json = BackupManager.buildFullSnapshotJson(appContext)
+                val name = BackupPolicy.fileNameForDate(BackupPolicy.localDateIso(System.currentTimeMillis()))
                 BackupManager.createShareableBackupFile(context, json, name)
             }
         }

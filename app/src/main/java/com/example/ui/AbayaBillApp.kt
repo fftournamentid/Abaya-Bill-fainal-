@@ -1,5 +1,7 @@
 package com.example.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -32,10 +34,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,7 +67,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.components.AppPrimaryButton
 import com.example.ui.components.ConfirmDialog
 import com.example.ui.screens.AddEditCustomerDialog
 import com.example.ui.screens.AddEditWorkerDialog
@@ -75,6 +82,7 @@ import com.example.ui.screens.WorkersScreen
 import com.example.ui.theme.AbayaBillTheme
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.LocalReducedMotion
+import com.example.util.BackupPolicy
 
 private enum class MainTab { HOME, CUSTOMERS, WORKERS, SETTINGS }
 
@@ -88,6 +96,9 @@ private sealed class AppOverlay {
 @Composable
 fun AbayaBillApp(viewModel: MainViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val showDailyPopup by viewModel.showDailyPopup.collectAsStateWithLifecycle()
+    val driveBusy by viewModel.driveBusy.collectAsStateWithLifecycle()
+    val backupDoneTick by viewModel.backupDoneTick.collectAsStateWithLifecycle()
     val invoices by viewModel.invoices.collectAsStateWithLifecycle()
     val pendingRestore by viewModel.pendingRestoreSnapshot.collectAsStateWithLifecycle()
 
@@ -97,6 +108,18 @@ fun AbayaBillApp(viewModel: MainViewModel) {
     var showCreateSheet by remember { mutableStateOf(false) }
     var showAddCustomerDialog by remember { mutableStateOf(false) }
     var showAddWorkerDialog by remember { mutableStateOf(false) }
+
+    val popupSaveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+        onResult = { uri ->
+            if (uri != null) {
+                val fileName = BackupPolicy.fileNameForDate(BackupPolicy.localDateIso(System.currentTimeMillis()))
+                viewModel.exportBackupToUri(uri, fileName) { ok ->
+                    if (ok) viewModel.dismissDailyPopup()
+                }
+            }
+        },
+    )
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -328,6 +351,145 @@ fun AbayaBillApp(viewModel: MainViewModel) {
                 onConfirm = { viewModel.confirmPendingRestore() },
                 onDismiss = { viewModel.cancelPendingRestore() },
             )
+        }
+
+        // Layer 2: Daily Backup Popup Safety Net
+        if (showDailyPopup) {
+            val status = remember(settings.lastBackupMillis, settings.drive.needsAttention) {
+                BackupPolicy.evaluateBackupStatus(
+                    lastBackupMillis = settings.lastBackupMillis,
+                    needsAttention = settings.drive.needsAttention,
+                )
+            }
+            DailyBackupPopupDialog(
+                lastBackupText = status.popupLastBackupText,
+                isBusy = driveBusy,
+                isSuccessTick = backupDoneTick,
+                onBackupNow = {
+                    if (settings.drive.folderUri.isNotBlank()) {
+                        viewModel.backupNowToConnectedFolder { ok ->
+                            if (ok) viewModel.dismissDailyPopup()
+                        }
+                    } else {
+                        val fileName = BackupPolicy.fileNameForDate(
+                            BackupPolicy.localDateIso(System.currentTimeMillis())
+                        )
+                        popupSaveLauncher.launch(fileName)
+                    }
+                },
+                onLater = { viewModel.dismissDailyPopup() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DailyBackupPopupDialog(
+    lastBackupText: String,
+    isBusy: Boolean,
+    isSuccessTick: Boolean,
+    onBackupNow: () -> Unit,
+    onLater: () -> Unit,
+) {
+    val c = LocalAppColors.current
+    Dialog(onDismissRequest = { if (!isBusy) onLater() }) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("daily_backup_popup_dialog"),
+            shape = RoundedCornerShape(16.dp),
+            color = c.surface,
+            border = BorderStroke(1.dp, c.outline),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isSuccessTick) Icons.Rounded.CheckCircle else Icons.Rounded.CloudUpload,
+                        contentDescription = null,
+                        tint = if (isSuccessTick) c.success else c.primary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Text(
+                        text = "Back up today's data",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = c.onSurface,
+                    )
+                }
+
+                Text(
+                    text = "Last backup: $lastBackupText. Back up now so your bills are safe.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.mutedText,
+                )
+
+                if (isBusy) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = c.primary,
+                        )
+                        Text(
+                            text = "Backing up…",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = c.onSurface,
+                        )
+                    }
+                } else if (isSuccessTick) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Backed up",
+                            tint = c.success,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = "Backup saved safely!",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = c.success,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onLater,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("daily_backup_popup_later"),
+                    ) {
+                        Text("Later", color = c.mutedText)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    AppPrimaryButton(
+                        text = "Back up now",
+                        enabled = !isBusy && !isSuccessTick,
+                        onClick = onBackupNow,
+                        modifier = Modifier.testTag("daily_backup_popup_now"),
+                    )
+                }
+            }
         }
     }
 }

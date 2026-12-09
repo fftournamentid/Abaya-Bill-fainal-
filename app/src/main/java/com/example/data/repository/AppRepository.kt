@@ -47,8 +47,14 @@ class AppRepository(
     suspend fun allocateNextInvoiceNo(): Int = prefs.allocateNextInvoiceNumber()
     suspend fun ensureNextInvoiceAtLeast(minNext: Int) = prefs.ensureNextInvoiceAtLeast(minNext)
     suspend fun setNextInvoiceNo(next: Int) = prefs.setNextInvoiceNumber(next)
-    suspend fun recordBackupSuccess(timestampMillis: Long = System.currentTimeMillis()) =
-        prefs.recordBackupSuccess(timestampMillis)
+    suspend fun recordBackupSuccess(timestampMillis: Long = System.currentTimeMillis(), fileName: String = "") =
+        prefs.recordBackupSuccess(timestampMillis, fileName)
+    suspend fun recordBackupFailure(message: String) = prefs.recordBackupFailure(message)
+    suspend fun updateBackupFolder(uri: String, displayName: String, enableAutoNightly: Boolean = true) =
+        prefs.updateBackupFolder(uri, displayName, enableAutoNightly)
+    suspend fun disconnectBackupFolder() = prefs.disconnectBackupFolder()
+    suspend fun setAutoNightlyEnabled(enabled: Boolean) = prefs.setAutoNightlyEnabled(enabled)
+    suspend fun setBackupTime(hour: Int, minute: Int) = prefs.setBackupTime(hour, minute)
     suspend fun updateDriveAccount(email: String, connected: Boolean) = prefs.updateDriveAccount(email, connected)
     suspend fun setAutoBackupWeekly(enabled: Boolean) = prefs.setAutoBackupWeekly(enabled)
     suspend fun updateUpiProfile(profile: UpiProfile) = prefs.updateUpiProfile(profile)

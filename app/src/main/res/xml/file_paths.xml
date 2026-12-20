@@ -2,5 +2,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="shared_pdfs" path="pdfs/" />
     <cache-path name="shared_backups" path="backups/" />
+    <cache-path name="shared_app" path="shared_app/" />
     <files-path name="vault_files" path="vault/" />
 </paths>

@@ -6,4 +6,11 @@
     <string name="nav_workers">Workers</string>
     <string name="nav_settings">Settings</string>
     <string name="about_description">Abaya Bill is a fast, offline-first wholesale abaya factory app for A4 invoicing, unified customer credit ledgers, tailor piece-work accounting, UPI QR payments, PDF statements, and safe Google Drive backups.</string>
+    <string name="settings_share_app_title">Share app</string>
+    <string name="settings_share_app_desc">Send Abaya Bill via WhatsApp or any sharing app on your phone.</string>
+    <string name="settings_share_app_button">Share app</string>
+    <string name="settings_share_app_preparing">Preparing app…</string>
+    <string name="settings_share_app_chooser_title">Share Abaya Bill</string>
+    <string name="settings_share_app_message">Abaya Bill — offline billing, customer ledger &amp; worker accounting app for abaya factories.</string>
+    <string name="settings_share_app_error">Could not share the app. Please try again.</string>
 </resources>

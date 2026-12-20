@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.app.Activity
 import android.app.TimePickerDialog
+import android.content.ClipData
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -10,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -64,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,12 +74,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.local.HisabCalculator
 import com.example.data.prefs.BusinessDetails
 import com.example.pdf.InvoiceTemplateRegistry
@@ -94,9 +100,13 @@ import com.example.util.BackupPolicy
 import com.example.util.DriveBackupFile
 import com.example.util.ReminderHelper
 import com.example.util.SafBackupFile
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ProfileSettingsScreen(
@@ -129,6 +139,8 @@ fun ProfileSettingsScreen(
     var draftDesignId by remember(settings.defaultDesignId, editInvoiceDefaults) { mutableStateOf(settings.defaultDesignId) }
     var draftColorId by remember(settings.defaultColorId, editInvoiceDefaults) { mutableStateOf(settings.defaultColorId) }
     var draftPrefix by remember(settings.invoicePrefix, editInvoiceDefaults) { mutableStateOf(settings.invoicePrefix) }
+    var isSharingApp by remember { mutableStateOf(false) }
+    val shareScope = rememberCoroutineScope()
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -937,7 +949,67 @@ fun ProfileSettingsScreen(
             }
         }
 
-        // 6. About Card
+        // 6. Share App Card
+        item {
+            val shareTitle = stringResource(R.string.settings_share_app_title)
+            val shareDesc = stringResource(R.string.settings_share_app_desc)
+            val shareButtonLabel = stringResource(R.string.settings_share_app_button)
+            val sharePreparingLabel = stringResource(R.string.settings_share_app_preparing)
+            val shareChooserTitle = stringResource(R.string.settings_share_app_chooser_title)
+            val shareMessage = stringResource(R.string.settings_share_app_message)
+            val shareError = stringResource(R.string.settings_share_app_error)
+
+            FlatCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = shareTitle,
+                        tint = c.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = shareTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = c.onSurface,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = shareDesc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.mutedText,
+                )
+                Spacer(Modifier.height(10.dp))
+                AppPrimaryButton(
+                    text = if (isSharingApp) sharePreparingLabel else shareButtonLabel,
+                    enabled = !isSharingApp,
+                    leadingIcon = Icons.Rounded.Share,
+                    onClick = {
+                        isSharingApp = true
+                        shareScope.launch {
+                            val ok = shareInstalledApp(
+                                context = context,
+                                chooserTitle = shareChooserTitle,
+                                shareMessage = shareMessage,
+                            )
+                            isSharingApp = false
+                            if (!ok) {
+                                Toast.makeText(context, shareError, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_share_app_button"),
+                )
+            }
+        }
+
+        // 7. About Card
         item {
             FlatCard {
                 Text(
@@ -1228,6 +1300,64 @@ private fun openBatteryOptimizationSettings(context: Context) {
         runCatching { context.startActivity(fallback) }
     }
 }
+
+private suspend fun shareInstalledApp(
+    context: Context,
+    chooserTitle: String,
+    shareMessage: String,
+): Boolean {
+    val apkFile = withContext(Dispatchers.IO) {
+        runCatching {
+            val sourcePath = context.applicationInfo.sourceDir ?: return@runCatching null
+            val sourceFile = File(sourcePath)
+            if (!sourceFile.exists() || !sourceFile.canRead()) return@runCatching null
+            val shareDir = File(context.cacheDir, "shared_app").apply { mkdirs() }
+            val safeVersion = BuildConfig.VERSION_NAME.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val targetFile = File(shareDir, "Abaya-Bill-v$safeVersion.apk")
+            // Reuse cached copy if it already matches current APK size and timestamp
+            if (!targetFile.exists() || targetFile.length() != sourceFile.length()) {
+                sourceFile.copyTo(targetFile, overwrite = true)
+            }
+            targetFile
+        }.getOrNull()
+    }
+
+    val sendIntent = if (apkFile != null && apkFile.exists()) {
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+        }.getOrNull()
+        if (uri != null) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.android.package-archive"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, chooserTitle)
+                putExtra(Intent.EXTRA_TEXT, shareMessage)
+                clipData = ClipData.newRawUri(chooserTitle, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            textShareIntent(chooserTitle, shareMessage)
+        }
+    } else {
+        textShareIntent(chooserTitle, shareMessage)
+    }
+
+    return runCatching {
+        val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+        true
+    }.getOrDefault(false)
+}
+
+private fun textShareIntent(subject: String, text: String): Intent =
+    Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

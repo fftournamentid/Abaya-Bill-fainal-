@@ -34,6 +34,8 @@ import com.example.data.local.WorkersTotals
 import com.example.data.prefs.AppPreferences
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.BusinessDetails
+import com.example.data.prefs.CustomerDraft
+import com.example.data.prefs.InvoiceDraft
 import com.example.data.prefs.UpiProfile
 import com.example.data.repository.AppRepository
 import com.example.pdf.InvoiceCanvasRenderer
@@ -356,6 +358,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.deleteNotification(item.id)
     }
 
+    // ---- Unfinished Form Drafts (Create Customer & Create Invoice) ----
+    val customerDraft: StateFlow<CustomerDraft?> = repository.customerDraft.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = null,
+    )
+
+    val invoiceDraft: StateFlow<InvoiceDraft?> = repository.invoiceDraft.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = null,
+    )
+
+    fun saveCustomerDraft(draft: CustomerDraft) = viewModelScope.launch {
+        repository.saveCustomerDraft(draft)
+    }
+
+    fun clearCustomerDraft(showToast: Boolean = false) = viewModelScope.launch {
+        repository.clearCustomerDraft()
+        if (showToast) toast("Draft cleared")
+    }
+
+    fun saveInvoiceDraft(draft: InvoiceDraft, defaultSellerName: String = "", defaultInvoiceNo: String = "") =
+        viewModelScope.launch {
+            repository.saveInvoiceDraft(draft, defaultSellerName, defaultInvoiceNo)
+        }
+
+    fun clearInvoiceDraft(showToast: Boolean = false) = viewModelScope.launch {
+        repository.clearInvoiceDraft()
+        if (showToast) toast("Draft cleared")
+    }
+
     // ---- UI Transient States ----
     private val _pdfExportState = MutableStateFlow(PdfExportUiState.IDLE)
     val pdfExportState: StateFlow<PdfExportUiState> = _pdfExportState.asStateFlow()
@@ -464,6 +498,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 createdAt = createdAt,
             )
         )
+        if (id == 0L) repository.clearCustomerDraft()
         toast(if (id == 0L) "$cleanName added" else "$cleanName updated")
         onSaved(savedId)
     }
@@ -735,6 +770,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             createdAt = existingInvoice?.createdAt ?: System.currentTimeMillis(),
         )
         val savedId = repository.saveInvoice(entity)
+        if (existingInvoice == null) repository.clearInvoiceDraft()
         toast(if (existingInvoice == null) "Invoice #$finalNo saved" else "Invoice #$finalNo updated")
         onSaved(savedId)
     }

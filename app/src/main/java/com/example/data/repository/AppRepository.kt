@@ -14,6 +14,8 @@ import com.example.data.local.WorkerWorkEntryEntity
 import com.example.data.prefs.AppPreferences
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.BusinessDetails
+import com.example.data.prefs.CustomerDraft
+import com.example.data.prefs.InvoiceDraft
 import com.example.data.prefs.UpiProfile
 import com.example.ui.theme.AppAccent
 import com.example.ui.theme.AppThemeMode
@@ -49,6 +51,10 @@ class AppRepository(
     val notifications: Flow<List<NotificationEntity>> = notificationDao.observeAll()
     val unreadNotificationCount: Flow<Int> = notificationDao.observeUnreadCount()
 
+    // Unfinished form drafts (local only)
+    val customerDraft: Flow<CustomerDraft?> = prefs.customerDraftFlow
+    val invoiceDraft: Flow<InvoiceDraft?> = prefs.invoiceDraftFlow
+
     // Settings
     suspend fun getSettingsSnapshot(): AppSettings = prefs.getSnapshot()
     suspend fun updateAppearance(mode: AppThemeMode, accent: AppAccent) = prefs.updateAppearance(mode, accent)
@@ -73,6 +79,11 @@ class AppRepository(
     suspend fun addCustomCategory(category: String) = prefs.addCustomCategory(category)
     suspend fun addCustomWorkerRole(role: String) = prefs.addCustomWorkerRole(role)
     suspend fun setAlertDaysThreshold(days: Int) = prefs.setAlertDaysThreshold(days)
+    suspend fun saveCustomerDraft(draft: CustomerDraft) = prefs.saveCustomerDraft(draft)
+    suspend fun clearCustomerDraft() = prefs.clearCustomerDraft()
+    suspend fun saveInvoiceDraft(draft: InvoiceDraft, defaultSellerName: String = "", defaultInvoiceNo: String = "") =
+        prefs.saveInvoiceDraft(draft, defaultSellerName, defaultInvoiceNo)
+    suspend fun clearInvoiceDraft() = prefs.clearInvoiceDraft()
 
     // Customer & Invoice CRUD
     suspend fun saveCustomer(customer: CustomerEntity): Long = customerDao.upsertCustomer(customer)

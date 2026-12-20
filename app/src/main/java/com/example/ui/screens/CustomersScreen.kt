@@ -106,6 +106,7 @@ fun CustomersScreen(
     val totals by viewModel.customersTotals.collectAsStateWithLifecycle()
     val invoices by viewModel.invoices.collectAsStateWithLifecycle()
     val ledgerEntries by viewModel.customerLedgerEntries.collectAsStateWithLifecycle()
+    val customerDraft by viewModel.customerDraft.collectAsStateWithLifecycle()
 
     var showUpiQr by remember { mutableStateOf(false) }
     var activePill by remember { mutableStateOf(CustomerPill.CUSTOMERS) }
@@ -593,6 +594,9 @@ fun CustomersScreen(
         AddEditCustomerDialog(
             initial = currentEdit,
             customCategories = settings.customCategories,
+            draft = if (currentEdit == null) customerDraft else null,
+            onDraftChange = if (currentEdit == null) { { viewModel.saveCustomerDraft(it) } } else null,
+            onDiscardDraft = if (currentEdit == null) { { viewModel.clearCustomerDraft(showToast = true) } } else null,
             onAddCustomCategory = { viewModel.addCustomCategory(it) },
             onDismiss = {
                 showAddDialog = false

@@ -13,4 +13,8 @@
     <string name="settings_share_app_chooser_title">Share Abaya Bill</string>
     <string name="settings_share_app_message">Abaya Bill — offline billing, customer ledger &amp; worker accounting app for abaya factories.</string>
     <string name="settings_share_app_error">Could not share the app. Please try again.</string>
+    <string name="draft_badge">Draft</string>
+    <string name="draft_saved_label">Draft auto-saved</string>
+    <string name="draft_discard_button">Discard</string>
+    <string name="draft_discarded_toast">Draft cleared</string>
 </resources>

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -17,12 +18,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,18 +34,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.CustomerEntity
 import com.example.data.local.CustomerEntryType
 import com.example.data.local.CustomerLedgerEntryEntity
 import com.example.data.local.HisabCalculator
+import com.example.data.prefs.CustomerDraft
 import com.example.ui.components.AppChoiceChip
 import com.example.ui.components.AppFormDialog
 import com.example.ui.components.AppTextField
 import com.example.ui.components.showIsoDatePicker
 import com.example.ui.theme.LocalAppColors
+import kotlinx.coroutines.delay
 
 private val DEFAULT_CUSTOMER_CATEGORIES = listOf("General", "Wholesale", "Retail")
 
@@ -55,6 +64,9 @@ private val DEFAULT_CUSTOMER_CATEGORIES = listOf("General", "Wholesale", "Retail
 fun AddEditCustomerDialog(
     initial: CustomerEntity? = null,
     customCategories: List<String> = emptyList(),
+    draft: CustomerDraft? = null,
+    onDraftChange: ((CustomerDraft) -> Unit)? = null,
+    onDiscardDraft: (() -> Unit)? = null,
     onAddCustomCategory: (String) -> Unit,
     onDismiss: () -> Unit,
     onSave: (
@@ -66,21 +78,62 @@ fun AddEditCustomerDialog(
         notes: String,
     ) -> Unit,
 ) {
-    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
-    var mobile by remember { mutableStateOf(initial?.mobile.orEmpty()) }
-    var category by remember { mutableStateOf(initial?.category?.ifBlank { "General" } ?: "General") }
-    var openingText by remember {
+    val isCreateMode = initial == null
+    var name by remember { mutableStateOf(initial?.name ?: draft?.name.orEmpty()) }
+    var mobile by remember { mutableStateOf(initial?.mobile ?: draft?.mobile.orEmpty()) }
+    var category by remember {
         mutableStateOf(
-            if (initial != null && initial.openingBalance > 0.005) {
-                initial.openingBalance.toString().removeSuffix(".0")
-            } else ""
+            initial?.category?.ifBlank { "General" }
+                ?: draft?.category?.ifBlank { "General" }
+                ?: "General"
         )
     }
-    var address by remember { mutableStateOf(initial?.address.orEmpty()) }
-    var notes by remember { mutableStateOf(initial?.notes.orEmpty()) }
+    var openingText by remember {
+        mutableStateOf(
+            when {
+                initial != null && initial.openingBalance > 0.005 -> initial.openingBalance.toString().removeSuffix(".0")
+                initial != null -> ""
+                else -> draft?.openingBalanceText.orEmpty()
+            }
+        )
+    }
+    var address by remember { mutableStateOf(initial?.address ?: draft?.address.orEmpty()) }
+    var notes by remember { mutableStateOf(initial?.notes ?: draft?.notes.orEmpty()) }
     var showAddCategory by remember { mutableStateOf(false) }
     var newCategoryText by remember { mutableStateOf("") }
     var triedSubmit by remember { mutableStateOf(false) }
+    var userEdited by remember { mutableStateOf(false) }
+    var didSave by remember { mutableStateOf(false) }
+
+    fun currentDraft(): CustomerDraft = CustomerDraft(
+        name = name,
+        mobile = mobile,
+        category = category,
+        openingBalanceText = openingText,
+        address = address,
+        notes = notes,
+        updatedAt = System.currentTimeMillis(),
+    )
+
+    // In case draft loads slightly after dialog appears and user hasn't typed yet
+    LaunchedEffect(draft) {
+        if (isCreateMode && !userEdited && draft != null) {
+            name = draft.name
+            mobile = draft.mobile
+            category = draft.category.ifBlank { "General" }
+            openingText = draft.openingBalanceText
+            address = draft.address
+            notes = draft.notes
+        }
+    }
+
+    // Auto-save unfinished Create Customer input
+    LaunchedEffect(name, mobile, category, openingText, address, notes, userEdited) {
+        if (isCreateMode && onDraftChange != null && userEdited && !didSave) {
+            delay(150L)
+            onDraftChange(currentDraft())
+        }
+    }
 
     val allCategories = remember(customCategories, category) {
         (DEFAULT_CUSTOMER_CATEGORIES + customCategories + category).distinct()
@@ -89,16 +142,18 @@ fun AddEditCustomerDialog(
     val nameValid = name.trim().isNotEmpty()
     val mobileValid = mobile.trim().isNotEmpty()
     val canSave = nameValid && mobileValid
+    val hasDraftContent = isCreateMode && onDraftChange != null && currentDraft().hasContent()
     val c = LocalAppColors.current
 
     AppFormDialog(
-        title = if (initial == null) "Add New Customer" else "Edit Customer",
-        confirmText = if (initial == null) "Save Customer" else "Update",
+        title = if (isCreateMode) "Add New Customer" else "Edit Customer",
+        confirmText = if (isCreateMode) "Save Customer" else "Update",
         confirmEnabled = canSave,
         confirmTestTag = "customer_dialog_save",
         onConfirm = {
             triedSubmit = true
             if (canSave) {
+                didSave = true
                 onSave(
                     name.trim(),
                     mobile.trim(),
@@ -109,12 +164,78 @@ fun AddEditCustomerDialog(
                 )
             }
         },
-        onDismiss = onDismiss,
+        onDismiss = {
+            if (isCreateMode && onDraftChange != null && userEdited && !didSave) {
+                onDraftChange(currentDraft())
+            }
+            onDismiss()
+        },
     ) {
+        if (hasDraftContent) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = c.primary.copy(alpha = if (c.isDark) 0.16f else 0.09f),
+                border = BorderStroke(1.dp, c.primary.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("customer_draft_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.EditNote,
+                            contentDescription = null,
+                            tint = c.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.draft_saved_label),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = c.primary,
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            name = ""
+                            mobile = ""
+                            category = "General"
+                            openingText = ""
+                            address = ""
+                            notes = ""
+                            triedSubmit = false
+                            userEdited = false
+                            onDiscardDraft?.invoke()
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("customer_discard_draft"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.draft_discard_button),
+                            color = c.danger,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                }
+            }
+        }
+
         AppTextField(
             label = "Customer Name",
             value = name,
-            onValueChange = { name = it },
+            onValueChange = {
+                userEdited = true
+                name = it
+            },
             placeholder = "e.g. Noor Abaya House / नूर अबाया",
             required = true,
             errorText = if (triedSubmit && !nameValid) "Please enter customer name" else null,
@@ -124,7 +245,12 @@ fun AddEditCustomerDialog(
         AppTextField(
             label = "Mobile Number",
             value = mobile,
-            onValueChange = { s -> if (s.all { it.isDigit() || it == '+' || it == ' ' }) mobile = s },
+            onValueChange = { s ->
+                if (s.all { it.isDigit() || it == '+' || it == ' ' }) {
+                    userEdited = true
+                    mobile = s
+                }
+            },
             placeholder = "e.g. 9876543210",
             required = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -147,7 +273,10 @@ fun AddEditCustomerDialog(
                     AppChoiceChip(
                         label = cat,
                         selected = category == cat,
-                        onClick = { category = cat },
+                        onClick = {
+                            userEdited = true
+                            category = cat
+                        },
                     )
                 }
                 Surface(
@@ -186,6 +315,7 @@ fun AddEditCustomerDialog(
                         val clean = newCategoryText.trim()
                         if (clean.isNotEmpty()) {
                             onAddCustomCategory(clean)
+                            userEdited = true
                             category = clean
                             newCategoryText = ""
                             showAddCategory = false
@@ -203,7 +333,10 @@ fun AddEditCustomerDialog(
             label = "Opening Balance (₹)",
             value = openingText,
             onValueChange = { s ->
-                if (s.all { it.isDigit() || it == '.' } && s.count { it == '.' } <= 1) openingText = s
+                if (s.all { it.isDigit() || it == '.' } && s.count { it == '.' } <= 1) {
+                    userEdited = true
+                    openingText = s
+                }
             },
             placeholder = "0 (optional previous due)",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -213,14 +346,20 @@ fun AddEditCustomerDialog(
         AppTextField(
             label = "Address (optional)",
             value = address,
-            onValueChange = { address = it },
+            onValueChange = {
+                userEdited = true
+                address = it
+            },
             placeholder = "Shop / Market / City",
         )
 
         AppTextField(
             label = "Notes (optional)",
             value = notes,
-            onValueChange = { notes = it },
+            onValueChange = {
+                userEdited = true
+                notes = it
+            },
             placeholder = "Terms or reference",
         )
     }

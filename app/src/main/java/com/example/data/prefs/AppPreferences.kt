@@ -88,6 +88,8 @@ class AppPreferences(private val context: Context) {
         val CUSTOM_CATEGORIES = stringSetPreferencesKey("hisab_custom_categories")
         val CUSTOM_WORKER_ROLES = stringSetPreferencesKey("worker_custom_roles")
         val ALERT_DAYS = intPreferencesKey("hisab_alert_days")
+        val CUSTOMER_DRAFT_JSON = stringPreferencesKey("customer_draft_json")
+        val INVOICE_DRAFT_JSON = stringPreferencesKey("invoice_draft_json")
     }
 
     val settingsFlow: Flow<AppSettings> = context.abayaDataStore.data.map { p ->
@@ -270,5 +272,41 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setAlertDaysThreshold(days: Int) {
         context.abayaDataStore.edit { it[Keys.ALERT_DAYS] = days.coerceIn(1, 365) }
+    }
+
+    val customerDraftFlow: Flow<CustomerDraft?> = context.abayaDataStore.data.map { p ->
+        CustomerDraft.fromJson(p[Keys.CUSTOMER_DRAFT_JSON])
+    }
+
+    val invoiceDraftFlow: Flow<InvoiceDraft?> = context.abayaDataStore.data.map { p ->
+        InvoiceDraft.fromJson(p[Keys.INVOICE_DRAFT_JSON])
+    }
+
+    suspend fun saveCustomerDraft(draft: CustomerDraft) {
+        context.abayaDataStore.edit {
+            if (draft.hasContent()) {
+                it[Keys.CUSTOMER_DRAFT_JSON] = draft.toJson()
+            } else {
+                it.remove(Keys.CUSTOMER_DRAFT_JSON)
+            }
+        }
+    }
+
+    suspend fun clearCustomerDraft() {
+        context.abayaDataStore.edit { it.remove(Keys.CUSTOMER_DRAFT_JSON) }
+    }
+
+    suspend fun saveInvoiceDraft(draft: InvoiceDraft, defaultSellerName: String = "", defaultInvoiceNo: String = "") {
+        context.abayaDataStore.edit {
+            if (draft.hasContent(defaultSellerName, defaultInvoiceNo)) {
+                it[Keys.INVOICE_DRAFT_JSON] = draft.toJson()
+            } else {
+                it.remove(Keys.INVOICE_DRAFT_JSON)
+            }
+        }
+    }
+
+    suspend fun clearInvoiceDraft() {
+        context.abayaDataStore.edit { it.remove(Keys.INVOICE_DRAFT_JSON) }
     }
 }

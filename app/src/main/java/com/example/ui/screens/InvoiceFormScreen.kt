@@ -1,12 +1,14 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -33,30 +36,40 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.local.BillingInvoiceEntity
 import com.example.data.local.HisabCalculator
 import com.example.data.local.InvoiceLineItem
+import com.example.data.prefs.InvoiceDraft
+import com.example.data.prefs.InvoiceDraftRow
 import com.example.ui.MainViewModel
 import com.example.ui.components.FieldLabel
 import com.example.ui.components.FlatCard
 import com.example.ui.components.showIsoDatePicker
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.MonoFontFamily
+import kotlinx.coroutines.delay
 
 private data class EditableRow(
     val name: String = "",
@@ -79,53 +92,173 @@ fun InvoiceFormScreen(
     onSaved: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(onBack = onBack)
-
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val savedDraft by viewModel.invoiceDraft.collectAsStateWithLifecycle()
+    val isCreateMode = editingInvoice == null
+
+    val defaultInvoiceNo = remember(settings.invoicePrefix, settings.nextInvoiceNo) {
+        HisabCalculator.formatInvoiceNumber(settings.invoicePrefix, settings.nextInvoiceNo)
+    }
+
+    val eligibleDraft = remember(isCreateMode, preselectedCustomerId, savedDraft) {
+        if (!isCreateMode) {
+            null
+        } else if (preselectedCustomerId == null) {
+            savedDraft
+        } else {
+            savedDraft?.takeIf { it.selectedCustomerId == preselectedCustomerId }
+        }
+    }
 
     val preCust = remember(customers, preselectedCustomerId, editingInvoice) {
         val cid = editingInvoice?.customerId ?: preselectedCustomerId
         cid?.let { id -> customers.find { it.id == id } }
     }
 
-    var sellerName by remember(editingInvoice, settings.business.name) {
-        mutableStateOf(editingInvoice?.sellerName?.ifBlank { settings.business.name } ?: settings.business.name)
+    var sellerName by remember(editingInvoice) {
+        mutableStateOf(
+            editingInvoice?.sellerName?.ifBlank { settings.business.name }
+                ?: eligibleDraft?.sellerName?.ifBlank { settings.business.name }
+                ?: settings.business.name
+        )
     }
     var selectedCustomerId by remember(editingInvoice, preselectedCustomerId) {
-        mutableStateOf(editingInvoice?.customerId ?: preselectedCustomerId)
+        mutableStateOf(
+            editingInvoice?.customerId
+                ?: preselectedCustomerId
+                ?: eligibleDraft?.selectedCustomerId
+        )
     }
-    var customerName by remember(editingInvoice, preCust) {
-        mutableStateOf(editingInvoice?.customerName ?: preCust?.name.orEmpty())
+    var customerName by remember(editingInvoice) {
+        mutableStateOf(
+            editingInvoice?.customerName
+                ?: eligibleDraft?.customerName?.ifBlank { preCust?.name.orEmpty() }
+                ?: preCust?.name.orEmpty()
+        )
     }
-    var customerAddress by remember(editingInvoice, preCust) {
-        mutableStateOf(editingInvoice?.customerAddress ?: preCust?.address.orEmpty())
+    var customerAddress by remember(editingInvoice) {
+        mutableStateOf(
+            editingInvoice?.customerAddress
+                ?: eligibleDraft?.customerAddress?.ifBlank { preCust?.address.orEmpty() }
+                ?: preCust?.address.orEmpty()
+        )
     }
     var dateIso by remember(editingInvoice) {
-        mutableStateOf(editingInvoice?.dateIso ?: HisabCalculator.todayIso())
+        mutableStateOf(
+            editingInvoice?.dateIso
+                ?: eligibleDraft?.dateIso?.ifBlank { HisabCalculator.todayIso() }
+                ?: HisabCalculator.todayIso()
+        )
     }
-    var invoiceNo by remember(editingInvoice, settings.nextInvoiceNo, settings.invoicePrefix) {
+    var invoiceNo by remember(editingInvoice) {
         mutableStateOf(
             editingInvoice?.invoiceNo
-                ?: HisabCalculator.formatInvoiceNumber(settings.invoicePrefix, settings.nextInvoiceNo)
+                ?: eligibleDraft?.invoiceNo?.ifBlank { defaultInvoiceNo }
+                ?: defaultInvoiceNo
         )
     }
 
     val rows = remember(editingInvoice) {
-        val initial = if (editingInvoice != null) {
-            HisabCalculator.parseItems(editingInvoice.itemsJson).map {
+        val initial = when {
+            editingInvoice != null -> HisabCalculator.parseItems(editingInvoice.itemsJson).map {
                 EditableRow(
                     name = it.name,
                     qtyText = if (it.safeQty > 0) HisabCalculator.formatQty(it.safeQty) else "",
                     priceText = if (it.safeRate > 0) it.safeRate.toString().removeSuffix(".0") else "",
                 )
             }
-        } else emptyList()
+            eligibleDraft != null && eligibleDraft.rows.isNotEmpty() -> eligibleDraft.rows.map {
+                EditableRow(name = it.name, qtyText = it.qtyText, priceText = it.priceText)
+            }
+            else -> emptyList()
+        }
         mutableStateListOf<EditableRow>().apply {
             if (initial.isEmpty()) add(EditableRow()) else addAll(initial)
         }
     }
+
+    var userEdited by remember(editingInvoice) { mutableStateOf(false) }
+    var didSave by remember(editingInvoice) { mutableStateOf(false) }
+    var draftApplied by remember(editingInvoice) { mutableStateOf(eligibleDraft != null) }
+
+    // Fill defaults when settings emit after initial composition, without overriding user input or draft
+    LaunchedEffect(settings.business.name) {
+        if (isCreateMode && !userEdited && sellerName.isBlank() && settings.business.name.isNotBlank()) {
+            sellerName = settings.business.name
+        }
+    }
+    LaunchedEffect(defaultInvoiceNo) {
+        if (isCreateMode && !userEdited && invoiceNo.isBlank()) {
+            invoiceNo = defaultInvoiceNo
+        }
+    }
+    LaunchedEffect(preCust) {
+        if (isCreateMode && !userEdited && preCust != null) {
+            if (customerName.isBlank()) customerName = preCust.name
+            if (customerAddress.isBlank()) customerAddress = preCust.address
+        }
+    }
+    LaunchedEffect(eligibleDraft) {
+        if (isCreateMode && !userEdited && !draftApplied && eligibleDraft != null) {
+            draftApplied = true
+            if (eligibleDraft.sellerName.isNotBlank()) sellerName = eligibleDraft.sellerName
+            if (preselectedCustomerId == null) selectedCustomerId = eligibleDraft.selectedCustomerId
+            customerName = eligibleDraft.customerName
+            customerAddress = eligibleDraft.customerAddress
+            if (eligibleDraft.dateIso.isNotBlank()) dateIso = eligibleDraft.dateIso
+            if (eligibleDraft.invoiceNo.isNotBlank()) invoiceNo = eligibleDraft.invoiceNo
+            if (eligibleDraft.rows.isNotEmpty()) {
+                rows.clear()
+                eligibleDraft.rows.forEach {
+                    rows.add(EditableRow(name = it.name, qtyText = it.qtyText, priceText = it.priceText))
+                }
+            }
+        }
+    }
+
+    fun buildCurrentDraft(): InvoiceDraft = InvoiceDraft(
+        sellerName = sellerName,
+        selectedCustomerId = selectedCustomerId,
+        customerName = customerName,
+        customerAddress = customerAddress,
+        dateIso = dateIso,
+        invoiceNo = invoiceNo,
+        rows = rows.map { InvoiceDraftRow(name = it.name, qtyText = it.qtyText, priceText = it.priceText) },
+        updatedAt = System.currentTimeMillis(),
+    )
+
+    val rowSnapshot = rows.toList()
+    val hasDraftContent = isCreateMode && buildCurrentDraft().hasContent(settings.business.name, defaultInvoiceNo)
+
+    LaunchedEffect(sellerName, selectedCustomerId, customerName, customerAddress, dateIso, invoiceNo, rowSnapshot, userEdited) {
+        if (isCreateMode && userEdited && !didSave) {
+            delay(150L)
+            viewModel.saveInvoiceDraft(buildCurrentDraft(), settings.business.name, defaultInvoiceNo)
+        }
+    }
+
+    val latestShouldSave by rememberUpdatedState(isCreateMode && userEdited && !didSave)
+    val latestDraft by rememberUpdatedState(buildCurrentDraft())
+    val latestDefaultSeller by rememberUpdatedState(settings.business.name)
+    val latestDefaultNo by rememberUpdatedState(defaultInvoiceNo)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (latestShouldSave) {
+                viewModel.saveInvoiceDraft(latestDraft, latestDefaultSeller, latestDefaultNo)
+            }
+        }
+    }
+
+    val handleBack = {
+        if (isCreateMode && userEdited && !didSave) {
+            viewModel.saveInvoiceDraft(buildCurrentDraft(), settings.business.name, defaultInvoiceNo)
+        }
+        onBack()
+    }
+    BackHandler(onBack = handleBack)
 
     var customerDropdownOpen by remember { mutableStateOf(false) }
 
@@ -146,14 +279,75 @@ fun InvoiceFormScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("invoice_form_back")) {
+                IconButton(onClick = handleBack, modifier = Modifier.testTag("invoice_form_back")) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = c.onBackground)
                 }
                 Text(
-                    text = if (editingInvoice == null) "New invoice" else "Edit invoice",
+                    text = if (isCreateMode) "New invoice" else "Edit invoice",
                     style = MaterialTheme.typography.headlineSmall,
                     color = c.onBackground,
                 )
+            }
+        }
+
+        if (hasDraftContent) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = c.primary.copy(alpha = if (c.isDark) 0.16f else 0.09f),
+                    border = BorderStroke(1.dp, c.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("invoice_draft_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EditNote,
+                                contentDescription = null,
+                                tint = c.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.draft_saved_label),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = c.primary,
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                sellerName = settings.business.name
+                                selectedCustomerId = preselectedCustomerId
+                                customerName = preCust?.name.orEmpty()
+                                customerAddress = preCust?.address.orEmpty()
+                                dateIso = HisabCalculator.todayIso()
+                                invoiceNo = defaultInvoiceNo
+                                rows.clear()
+                                rows.add(EditableRow())
+                                userEdited = false
+                                viewModel.clearInvoiceDraft(showToast = true)
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("invoice_discard_draft"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.draft_discard_button),
+                                color = c.danger,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -163,7 +357,10 @@ fun InvoiceFormScreen(
                 FieldLabel("Seller name (your business, shown at top)")
                 OutlinedTextField(
                     value = sellerName,
-                    onValueChange = { sellerName = it },
+                    onValueChange = {
+                        userEdited = true
+                        sellerName = it
+                    },
                     placeholder = { Text("Your business name") },
                     singleLine = true,
                     modifier = Modifier
@@ -191,6 +388,7 @@ fun InvoiceFormScreen(
                         DropdownMenuItem(
                             text = { Text("— None, I will type the name —") },
                             onClick = {
+                                userEdited = true
                                 selectedCustomerId = null
                                 customerDropdownOpen = false
                             },
@@ -199,6 +397,7 @@ fun InvoiceFormScreen(
                             DropdownMenuItem(
                                 text = { Text(cust.name) },
                                 onClick = {
+                                    userEdited = true
                                     selectedCustomerId = cust.id
                                     customerName = cust.name
                                     customerAddress = cust.address
@@ -213,7 +412,10 @@ fun InvoiceFormScreen(
                 FieldLabel("Customer name (optional)")
                 OutlinedTextField(
                     value = customerName,
-                    onValueChange = { customerName = it },
+                    onValueChange = {
+                        userEdited = true
+                        customerName = it
+                    },
                     placeholder = { Text("Customer / shop name (English or हिंदी)") },
                     singleLine = true,
                     modifier = Modifier
@@ -225,7 +427,10 @@ fun InvoiceFormScreen(
                 FieldLabel("Customer address (optional)")
                 OutlinedTextField(
                     value = customerAddress,
-                    onValueChange = { customerAddress = it },
+                    onValueChange = {
+                        userEdited = true
+                        customerAddress = it
+                    },
                     placeholder = { Text("Address") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -239,7 +444,12 @@ fun InvoiceFormScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         FieldLabel("Date")
                         OutlinedButton(
-                            onClick = { showIsoDatePicker(context, dateIso) { dateIso = it } },
+                            onClick = {
+                                showIsoDatePicker(context, dateIso) {
+                                    userEdited = true
+                                    dateIso = it
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp),
@@ -254,7 +464,10 @@ fun InvoiceFormScreen(
                         FieldLabel("Invoice number")
                         OutlinedTextField(
                             value = invoiceNo,
-                            onValueChange = { invoiceNo = it },
+                            onValueChange = {
+                                userEdited = true
+                                invoiceNo = it
+                            },
                             placeholder = { Text("001") },
                             singleLine = true,
                             modifier = Modifier
@@ -292,7 +505,10 @@ fun InvoiceFormScreen(
                         ) {
                             OutlinedTextField(
                                 value = row.name,
-                                onValueChange = { rows[idx] = row.copy(name = it) },
+                                onValueChange = {
+                                    userEdited = true
+                                    rows[idx] = row.copy(name = it)
+                                },
                                 placeholder = { Text("Pari Hit / परी हिट", style = MaterialTheme.typography.bodySmall) },
                                 singleLine = true,
                                 modifier = Modifier
@@ -303,6 +519,7 @@ fun InvoiceFormScreen(
                                 value = row.qtyText,
                                 onValueChange = { s ->
                                     if (s.all { it.isDigit() || it == '.' } && s.count { it == '.' } <= 1) {
+                                        userEdited = true
                                         rows[idx] = row.copy(qtyText = s)
                                     }
                                 },
@@ -317,6 +534,7 @@ fun InvoiceFormScreen(
                                 value = row.priceText,
                                 onValueChange = { s ->
                                     if (s.all { it.isDigit() || it == '.' } && s.count { it == '.' } <= 1) {
+                                        userEdited = true
                                         rows[idx] = row.copy(priceText = s)
                                     }
                                 },
@@ -351,7 +569,10 @@ fun InvoiceFormScreen(
                                 )
                                 if (rows.size > 1) {
                                     IconButton(
-                                        onClick = { rows.removeAt(idx) },
+                                        onClick = {
+                                            userEdited = true
+                                            rows.removeAt(idx)
+                                        },
                                         modifier = Modifier.size(30.dp),
                                     ) {
                                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove item", tint = c.mutedText, modifier = Modifier.size(16.dp))
@@ -365,7 +586,10 @@ fun InvoiceFormScreen(
                 }
 
                 OutlinedButton(
-                    onClick = { rows.add(EditableRow()) },
+                    onClick = {
+                        userEdited = true
+                        rows.add(EditableRow())
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("invoice_add_item_button"),
@@ -402,6 +626,10 @@ fun InvoiceFormScreen(
         item {
             Button(
                 onClick = {
+                    val hasValidItem = lineItems.any { it.name.isNotBlank() || it.safeQty > 0.0 || it.safeRate > 0.0 }
+                    if (isCreateMode && hasValidItem) {
+                        didSave = true
+                    }
                     viewModel.saveInvoice(
                         existingInvoice = editingInvoice,
                         invoiceNo = invoiceNo,

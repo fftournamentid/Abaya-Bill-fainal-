@@ -73,11 +73,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.local.NotificationTargetRoute
 import com.example.data.local.PerformanceEntryType
 import com.example.ui.components.AppPrimaryButton
@@ -124,6 +126,8 @@ fun AbayaBillApp(viewModel: MainViewModel) {
     val invoices by viewModel.invoices.collectAsStateWithLifecycle()
     val performanceEntries by viewModel.performanceEntries.collectAsStateWithLifecycle()
     val pendingRestore by viewModel.pendingRestoreSnapshot.collectAsStateWithLifecycle()
+    val customerDraft by viewModel.customerDraft.collectAsStateWithLifecycle()
+    val invoiceDraft by viewModel.invoiceDraft.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var selectedCustomerId by remember { mutableStateOf<Long?>(null) }
@@ -352,6 +356,7 @@ fun AbayaBillApp(viewModel: MainViewModel) {
                         icon = Icons.Rounded.PersonAdd,
                         title = "Create Customer",
                         subtitle = "Add a buyer to your billing & credit ledger",
+                        showDraftBadge = customerDraft != null,
                         testTag = "sheet_create_customer",
                         onClick = {
                             showCreateSheet = false
@@ -362,6 +367,7 @@ fun AbayaBillApp(viewModel: MainViewModel) {
                         icon = Icons.AutoMirrored.Rounded.ReceiptLong,
                         title = "Create Invoice",
                         subtitle = "Make a new A4 wholesale bill & PDF",
+                        showDraftBadge = invoiceDraft != null,
                         testTag = "sheet_create_invoice",
                         onClick = {
                             showCreateSheet = false
@@ -395,6 +401,9 @@ fun AbayaBillApp(viewModel: MainViewModel) {
             AddEditCustomerDialog(
                 initial = null,
                 customCategories = settings.customCategories,
+                draft = customerDraft,
+                onDraftChange = { viewModel.saveCustomerDraft(it) },
+                onDiscardDraft = { viewModel.clearCustomerDraft(showToast = true) },
                 onAddCustomCategory = viewModel::addCustomCategory,
                 onSave = { name, mobile, cat, opening, addr, notes ->
                     viewModel.saveCustomer(
@@ -739,6 +748,7 @@ private fun CreateSheetActionCard(
     title: String,
     subtitle: String,
     testTag: String,
+    showDraftBadge: Boolean = false,
     onClick: () -> Unit,
 ) {
     val c = LocalAppColors.current
@@ -768,11 +778,29 @@ private fun CreateSheetActionCard(
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = c.onBackground,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.onBackground,
+                    )
+                    if (showDraftBadge) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = c.primary.copy(alpha = if (c.isDark) 0.24f else 0.14f),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.draft_badge),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = c.primary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
